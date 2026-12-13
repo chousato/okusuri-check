@@ -1,5 +1,5 @@
 import { isPhotoUrl } from './backup.js';
-import { makePlan, remaining } from './plan.js';
+import { makePlan, inventory, stockNotice } from './plan.js';
 import { SLOT_LABEL } from './rules.js';
 // 画面部品の小さな道具集（文字は必ず textContent で入れ、画面の崩れや不正な書き込みを防ぐ）
 
@@ -42,7 +42,7 @@ function showDialog(build) {
     const handle=e=>{
       if(e.key==='Escape') overlay.querySelector('[data-cancel]')?.click();
       if(e.key!=='Tab') return;
-      const buttons=[...overlay.querySelectorAll('button')];
+      const buttons=[...overlay.querySelectorAll('button,input:not([type=radio]),input[type=radio]:checked,select,textarea')].filter(n=>!n.disabled);
       const pos=buttons.indexOf(document.activeElement);
       e.preventDefault();
       buttons[(pos+(e.shiftKey?-1:1)+buttons.length)%buttons.length].focus();
@@ -62,7 +62,9 @@ function showDialog(build) {
     background.forEach(n=>n.inert=true);
     document.addEventListener('keydown',handle);
     const box=overlay.firstElementChild;
-    const initial=box.scrollHeight>box.clientHeight ? box.querySelector('.dlg-title') :
+    // 削除など取り返しのつかない確認は、長い画面でも必ず「やめる」を選んだ状態で開く。
+    const initial=box.dataset.focus==='cancel' ? box.querySelector('[data-cancel]') :
+      box.scrollHeight>box.clientHeight ? box.querySelector('.dlg-title') :
       box.querySelector('[data-cancel]') || box.querySelector('button');
     initial.focus({preventScroll:true});
     box.scrollTop=0;
@@ -81,9 +83,9 @@ function showDialog(build) {
  * @param {string} [o.note] 下に添える注意書き
  * @param {Array<{label:string,value:any,class?:string}>} [o.buttons]
  */
-export function alertBox({ kind = 'warn', mark, title, lines = [], note, buttons }) {
+export function alertBox({ kind = 'warn', mark, title, lines = [], note, buttons, focusCancel = false }) {
   const btns = buttons || [{ label: 'わかりました', value: true, class: 'primary' }];
-  return showDialog((close) => h('div', { class: `dialog ${kind}`, role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby':'dlg-title' },
+  return showDialog((close) => h('div', { class: `dialog ${kind}`, role: 'alertdialog', 'data-focus': focusCancel ? 'cancel' : null, 'aria-modal': 'true', 'aria-labelledby':'dlg-title' },
     mark ? h('div', { class: 'dlg-mark', 'aria-hidden': 'true', text: mark }) : null,
     h('p', { class: 'dlg-title', id:'dlg-title', tabindex:'-1', text: title }),
     lines.map((l) => typeof l === 'string'
@@ -95,6 +97,9 @@ export function alertBox({ kind = 'warn', mark, title, lines = [], note, buttons
     }))),
   ));
 }
+
+/** 入力欄を含む確認画面。build(close) で中身を作る（中止日時の指定などで使う）。 */
+export function formBox(build) { return showDialog(build); }
 
 /** 「はい／いいえ」の確認。true が返れば実行する。 */
 export function confirmBox(title, lines = [], okLabel = 'はい', okClass = 'primary') {
@@ -149,8 +154,20 @@ export function photoEl(med, cls = 'photo') {
 }
 export function actualTime(t) {
   if(!t) return '時刻不明';
+  if(typeof t==='object' && 'takenAt' in t) {
+    if(!t.takenAt) return '時刻不明';
+    if(!t.takenLocal) return actualTime(t.takenAt)+'（端末での表示・当時の時差不明）';
+    const {local,offsetMinutes,timeZone}=t.takenLocal;
+    const display=Number(local.slice(5,7))+'月'+Number(local.slice(8,10))+'日 '+Number(local.slice(11,13))+local.slice(13,16);
+    const offset=Math.abs(offsetMinutes);
+    const zone='UTC'+(offsetMinutes<0?'-':'+')+String(Math.floor(offset/60)).padStart(2,'0')+':'+String(offset%60).padStart(2,'0');
+    return display+(-new Date(t.takenAt).getTimezoneOffset()===offsetMinutes?'':'（記録時 '+(timeZone?timeZone+' ':'')+zone+'）');
+  }
   const d=new Date(t);
   return (d.getMonth()+1)+'月'+d.getDate()+'日 '+formatTime(d);
+}
+export function reviewMark(i) {
+  return i?.reviewReasons?.length?'　⚠ 要確認（'+i.reviewReasons.join('、')+'）':'';
 }
 export function period(m) {
   if (m.kind==='prn') return '頓服・定時予定なし'+(m.total!=null?'（計'+m.total+m.unit+'）':'');
@@ -159,9 +176,13 @@ export function period(m) {
   const when=x=>formatDateJa(x.date,true)+' '+SLOT_LABEL[x.slot];
   return '初回 '+when(p.first)+' 〜 最終 '+when(p.last)+'（'+p.count+'回・計'+p.total+m.unit+'）';
 }
-export function balance(m,logs) {
-  const r=remaining(m,logs);
-  return r==null?'推定残量は要確認':'推定残量 '+r+m.unit;
+/** 中止の指定を文で表す：「12月20日（日）の昼から中止」。頓服は日付だけ。 */
+export function stopText(m, withYear = false) {
+  if (!m.stopDate) return '';
+  return formatDateJa(m.stopDate, withYear) + (m.kind === 'regular' ? 'の' + SLOT_LABEL[m.stopSlot || 'morning'] : '') + 'から中止';
+}
+export function balance(m,logs,nextDose=m.kind==='prn'?m.dose:null) {
+  return stockNotice(m,inventory(m,logs,nextDose));
 }
 export function message(error) {
   return alertBox({kind:'warn',title:'ご確認ください',lines:[error?.name==='QuotaExceededError'?'空き容量が足りず保存できません。':error?.message||String(error)]});

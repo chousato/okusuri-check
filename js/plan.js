@@ -53,15 +53,48 @@ export function within(plan,date,slot) {
   return (date>plan.first.date || (date===plan.first.date && i>=SLOTS.indexOf(plan.first.slot))) &&
          (date<plan.last.date || (date===plan.last.date && i<=SLOTS.indexOf(plan.last.slot)));
 }
-export function remaining(m, logs) {
-  if (m.legacy || m.total==null) return null;
-  let left=units(m.total);
-  for (const record of logs) {
-    if(record.medicineId!==m.id) continue;
-    if(record.dose==null || m.unit!==record.unit) return null;
-    left-=units(record.dose);
+// 今の総量が数え始める処方。定時薬は開始日を変えた編集、頓服は総量を変えた編集から数え直す。
+// 該当する編集がなければ null（その薬の記録をすべて数える）。
+export function course(m) {
+  const versions=[...(m.history||[]),m];
+  for (let i=versions.length-1; i>0; i--) {
+    const cur=versions[i], prev=versions[i-1];
+    if (cur.kind!==prev.kind || (cur.kind==='regular' ? cur.startDate!==prev.startDate : cur.total!==prev.total))
+      return cur.kind==='regular' ? {date:m.startDate} : {date:cur.effectiveFrom, version:cur.version};
   }
-  return left<0 ? null : left/SCALE;
+  return null;
+}
+function inCourse(c, record) {
+  if (!c) return true;
+  if (c.version!=null && record.version!=null) return record.version>=c.version;
+  return record.date>=c.date;
+}
+// 同じ薬IDの処方総量は編集後の値を使い、今の処方で記録した分を当時の実績量で引く。
+export function inventory(m, logs, nextDose=null, nextUnit=m.unit) {
+  if (m.legacy || m.total==null) return {status:'unknown',reason:'総量未設定'};
+  let left=units(m.total);
+  const c=course(m);
+  for (const record of logs) {
+    if(record.medicineId!==m.id || !inCourse(c,record)) continue;
+    if(record.dose==null) return {status:'unknown',reason:'過去の量が不明'};
+    if(m.unit!==record.unit) return {status:'unknown',reason:'過去の記録と単位が異なります'};
+    try { left-=units(record.dose); }
+    catch { return {status:'unknown',reason:'過去の量を換算できません'}; }
+    if(!Number.isSafeInteger(left)) return {status:'over',left:null};
+  }
+  if(left<0) return {status:'over',left:left/SCALE};
+  if(nextUnit!==m.unit) return {status:'unknown',reason:'今回の処方と単位が異なります'};
+  if(nextDose!=null && units(nextDose)>left) return {status:'short',left:left/SCALE};
+  return {status:'ok',left:left/SCALE};
+}
+export function remaining(m, logs) {
+  return inventory(m,logs).left ?? null;
+}
+export function stockNotice(m, stock) {
+  if(stock.status==='unknown') return '推定残量は不明（'+stock.reason+'）';
+  if(stock.status==='over') return '記録済みの量が処方総量を超過しています'+
+    (stock.left===null?'':'（'+(-stock.left)+m.unit+'超過）');
+  return '推定残量 '+stock.left+m.unit+(stock.status==='short'?'（今回の1回量に不足）':'');
 }
 // Array.prototype.findLast は iOS 15.3 以前にないため、同じ働きを自前で行う。
 export function lastOf(rows, fn) {
@@ -72,9 +105,17 @@ export function versionOn(m, date) {
   if (!m.effectiveFrom || m.effectiveFrom<=date) return m;
   return lastOf(m.history, v=>!v.effectiveFrom || v.effectiveFrom<=date);
 }
+export function intakeVersion(m, record) {
+  if(record.version==null) return versionOn(m,record.date) || m;
+  return m.version===record.version ? m : m.history?.find(v=>v.version===record.version);
+}
+// 中止の指定（stopDate・stopSlot・pauses）は処方の版とは別に持つ。内容の編集では引き継ぐ。
+export const STOP_KEYS = ['stopDate', 'stopSlot', 'pauses'];
 export function revise(old, next, date) {
   const {history=[],photo,...before}=old;
   if (old.effectiveFrom && date<old.effectiveFrom) throw Error('端末の日付を確認してください。');
-  return {...next,id:old.id,version:(old.version||1)+1,effectiveFrom:date,
+  const keep={};
+  for (const key of STOP_KEYS) if (old[key]!==undefined && !(key in next)) keep[key]=old[key];
+  return {...next,...keep,id:old.id,version:(old.version||1)+1,effectiveFrom:date,
     history:[...history,before],createdAt:old.createdAt,updatedAt:new Date().toISOString()};
 }

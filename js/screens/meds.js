@@ -1,17 +1,20 @@
-// お薬リスト（設計書 3.5）。登録・修正・中止・中止の取り消し。
+// お薬リスト（設計書 3.5）。登録・修正・中止・中止の取り消し・削除。
 import { add } from '../ui.js';
-import { makePlan, revise } from '../plan.js';
+import { makePlan } from '../plan.js';
+import { cancelStop, resumeMedicine } from '../records.js';
+import { deleteMedicine } from './medform.js';
 import { balance, period, message } from '../ui.js';
 import { state, save, refresh, go } from '../app.js';
-import { SLOT_LABEL, dateKey, todayKey } from '../rules.js';
-import { h, confirmBox, toast, formatDose, formatDateJa, photoEl } from '../ui.js';
+import { SLOT_LABEL, todayKey, stoppedBy } from '../rules.js';
+import { h, confirmBox, toast, formatDose, photoEl, stopText } from '../ui.js';
 
 let showStopped = false;
 
 export function renderMeds(main) {
   const today = todayKey(new Date());
-  const active = state.meds.filter((m) => !m.stopDate || m.stopDate > today);
-  const stopped = state.meds.filter((m) => m.stopDate && m.stopDate <= today);
+  // 中止の日時が来るまでは「登録した薬」に残し、「〇日の昼から中止予定」と添える。
+  const active = state.meds.filter((m) => !stoppedBy(m, today));
+  const stopped = state.meds.filter((m) => stoppedBy(m, today));
 
   add(main, 
     h('h1', { text: 'お薬リスト' }),
@@ -35,9 +38,11 @@ export function renderMeds(main) {
       for (const m of stopped) {
         add(main, h('div', { class: 'card off' },
           h('p', { class: 'name', text: m.name }),
-          h('p', { class: 'muted', text: `${formatDateJa(m.stopDate, true)} に中止` }),
-          h('button',{text:'中止を取り消す',onclick:()=>resume(m,true)}),
-          h('button',{text:'今日から再開',onclick:()=>resume(m,false)})));
+          h('p', { class: 'muted', text: stopText(m, true) }),
+          h('div',{class:'btn-row'},
+            h('button',{text:'中止を取り消す',onclick:()=>resume(m,true)}),
+            h('button',{text:'今日から再開',onclick:()=>resume(m,false)})),
+          h('button',{class:'wide danger primary',text:'この薬を削除する',onclick:(e)=>deleteMedicine(m,state.revision,e.currentTarget)})));
       }
     }
   }
@@ -52,6 +57,7 @@ function medRow(m, onclick) {
       h('div', { class: 'name', text: m.name }),
       h('div', { class: 'dose', text: m.doses?m.slots.map(s=>SLOT_LABEL[s]+m.doses[s]+m.unit).join('・'):`${when}　${formatDose(m)}` }),
       h('p',{class:'small',text:period(m)}),
+      m.stopDate?h('p',{class:'st-missed',text:stopText(m)+'予定'}):null,
       h('p',{class:'small',text:balance(m,state.intakes)}),
       ended?h('p',{class:'st-missed',text:'予定期間が終了しました。残薬と次の処方をご確認ください。'}):null,
       h('div', { class: 'state muted', text: '押すと内容を直せます' })));
@@ -60,13 +66,12 @@ function medRow(m, onclick) {
 async function resume(m,undo) {
   const rev=state.revision;
   const today=todayKey(new Date());
-  if(!await confirmBox(undo?'中止した日から予定を復元しますか？':'今日から元の期間内の予定を再開しますか？',
-    [m.name,period(m),'元の終了予定日は変わりません。'],'確認する'))return;
+  if(!await confirmBox(undo?'中止を取り消して、中止前の予定に戻しますか？':'今日から元の期間内の予定を再開しますか？',
+    [m.name,period(m),undo?stopText(m,true)+'の指定を外します。':'中止していた間の予定は戻しません。','元の終了予定日は変わりません。'],'確認する'))return;
   try {
     await save(data=>{
-      const {stopDate,...rest}=m;
-      const start=undo?m.stopDate:today;
-      data.medicines=data.medicines.map(v=>v.id===m.id?revise(m,rest,start):v);
+      if(todayKey(new Date())!==today)throw Error('日付が変わりました。開き直してください。');
+      if(undo)cancelStop(data,m.id);else resumeMedicine(data,m.id,today);
     },rev);
     toast('予定を更新しました');await refresh();
   }catch(e){await message(e);}

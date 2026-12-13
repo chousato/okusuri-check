@@ -1,7 +1,8 @@
 // 全ファイルを同じ版で揃え、旧画面の終了後に切り替える。
 const PREFIX = 'okusuri-v2:'+self.registration.scope+':';
-const CACHE=PREFIX+'2.0.2';
+const CACHE=PREFIX+'2.0.5';
 const ASSETS = [
+  './js/sync.js','./js/integrity.js',
   './js/plan.js','./js/backup.js','./js/records.js',
   './',
   './index.html',

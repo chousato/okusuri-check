@@ -4,7 +4,7 @@ import { registerBatch } from '../records.js';
 import { state, save, go, refresh, currentScreen } from '../app.js';
 import { QrCollector, readQrFromImage } from '../qr.js';
 import { parseJahis, toCandidates } from '../jahis.js';
-import { SLOT_LABEL, dateKey, todayKey } from '../rules.js';
+import { SLOT_LABEL, dateKey, todayKey, stoppedBy } from '../rules.js';
 import { h, alertBox, toast, formatDateJa, period, message, confirmBox } from '../ui.js';
 import { medForm, startPicker, confirmDuplicates } from './medform.js';
 
@@ -103,7 +103,7 @@ export function renderQrConfirm(main) {
   const errors=h('p',{class:'error-text',role:'alert'});
   const sameDay=new Set(candidates.map(c=>c.dispensedDate)).size===1;
   const multiple=collector.complete.length>1||!sameDay||candidates.some(c=>c.blockIndex>0);
-  const known=new Set(state.meds.filter(m=>!m.stopDate).map(m=>m.name));
+  const known=new Set(state.meds.filter(m=>!stoppedBy(m,todayKey(new Date()))).map(m=>m.name));
   const rows=candidates.map(c=>{
     const duplicated=known.has(c.name);
     known.add(c.name);

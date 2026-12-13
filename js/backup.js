@@ -1,6 +1,6 @@
 // 控えは信頼できない入力。DBを開く前に構造、参照、予定、写真を全件検査する。
-import { SLOTS, validDate, units, makePlan, doseAt } from './plan.js';
-import { todayKey } from './rules.js';
+import { SLOTS, validDate, units, makePlan, doseAt, intakeVersion, within } from './plan.js';
+import { todayKey, DAY_START_HOUR, SLOT_LABEL, prnGap } from './rules.js';
 
 const object = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
   && Object.getPrototypeOf(value) === Object.prototype;
@@ -21,13 +21,35 @@ function timestamp(value, at) {
   return new Date(value).toISOString();
 }
 
+function localDay(utc, offsetMinutes) {
+  return new Date(Date.parse(utc)+(offsetMinutes-DAY_START_HOUR*60)*60000).toISOString().slice(0,10);
+}
+function plausibleDay(utc,date) {
+  // 以前の控えには時差がない。世界のどの時差でも成立しない日付だけを拒否する。
+  return localDay(utc,-14*60)<=date && date<=localDay(utc,14*60);
+}
+function validateLocal(stamp,utc,at) {
+  check(object(stamp) && utc!==null && Number.isInteger(stamp.offsetMinutes) && Math.abs(stamp.offsetMinutes)<=14*60
+    && (stamp.timeZone===null || (nonempty(stamp.timeZone) && /^[a-zA-Z0-9._+:/-]{1,100}$/.test(stamp.timeZone)))
+    && stamp.local===new Date(Date.parse(utc)+stamp.offsetMinutes*60000).toISOString().slice(0,-1),
+    at,'現地日時・時差を確認してください。');
+}
+// 明示的な +09:00 などが残る旧控えだけは、その時差をUTC正規化の前に拾う。
+// Z は旧アプリが現地にかかわらず出力していたので、当時の時差とみなさない。
+function explicitLocal(original,utc) {
+  const match=/([+-])(\d\d):(\d\d)$/.exec(original);
+  if(!match) return null;
+  const offsetMinutes=(match[1]==='-'?-1:1)*(Number(match[2])*60+Number(match[3]));
+  return {local:new Date(Date.parse(utc)+offsetMinutes*60000).toISOString().slice(0,-1),offsetMinutes,timeZone:null};
+}
+
 function amount(value, at, isDose = true) {
   check(positive(value) && (!isDose || value < 1e6), at);
   try { return units(value); } catch (e) { throw new Error(at + '：' + e.message); }
 }
 
 export function validateSettings(settings, old = false) {
-  check(object(settings) && Object.keys(settings).every(k => ['deadlines', 'ack'].includes(k)), '設定');
+  check(object(settings) && Object.keys(settings).every(k => ['deadlines', 'ack', 'removed'].includes(k)), '設定');
   if ('deadlines' in settings) {
     const d = settings.deadlines;
     check(object(d) && Object.keys(d).length === SLOTS.length, '設定・締め時刻');
@@ -38,6 +60,11 @@ export function validateSettings(settings, old = false) {
         && t > previous, '設定・締め時刻 ' + key, '05:00～24:00の30分刻みで、朝から順に設定してください。');
       previous = t;
     }
+  }
+  if ('removed' in settings) {
+    const r = settings.removed;
+    check(!old && Array.isArray(r) && r.length <= 100000 && r.every(positiveId)
+      && r.every((v, i) => i === 0 || v > r[i - 1]), '設定・削除した薬の番号');
   }
   if ('ack' in settings) {
     check(object(settings.ack), '設定・確認済みの印');
@@ -103,8 +130,14 @@ function validateMedicine(m, at) {
   for (const key of ['effectiveFrom', 'stopDate', 'commonDate', 'dispensedDate']) {
     if (m[key] != null) check(day(m[key]), at + ' ' + key);
   }
-  for (const key of ['startSlot', 'commonSlot']) {
+  for (const key of ['startSlot', 'commonSlot', 'stopSlot']) {
     if (m[key] != null) check(slot(m[key]), at + ' ' + key);
+  }
+  if (m.stopSlot != null) check(m.stopDate != null, at + ' 中止の時間帯');
+  if (m.pauses != null) {
+    check(Array.isArray(m.pauses) && m.pauses.length <= 1000 && m.pauses.every(p => object(p)
+      && Object.keys(p).length === 3 && day(p.date) && day(p.until) && p.date < p.until
+      && (p.slot === null || slot(p.slot))), at + ' 中止していた期間');
   }
   for (const key of ['createdAt', 'updatedAt']) {
     if (m[key] != null) m[key] = timestamp(m[key], at + ' ' + key);
@@ -150,26 +183,95 @@ function validateIntake(i, at, old, versions, seen) {
     check(!seen.has(key), at, '同じ薬・日・時間帯の記録が重複しています。控えを残して内容を確認してください。');
     seen.add(key);
   }
+  const originalTaken=i.takenAt, originalRecorded=old?i.takenAt:i.recordedAt;
   if (old) {
     i.legacy = true;
     i.version = null;
     i.dose = null;
     i.recordedAt = timestamp(i.takenAt, at + ' 旧記録日時');
-    if (i.slot !== null && todayKey(new Date(i.recordedAt)) !== i.date) i.takenAt = null;
+    if (i.slot !== null && !plausibleDay(i.recordedAt,i.date)) i.takenAt = null;
   }
   i.recordedAt = timestamp(i.recordedAt, at + ' 操作日時');
   if (i.takenAt !== null) i.takenAt = timestamp(i.takenAt, at + ' 服薬日時');
   else check(i.slot !== null, at + ' 頓服の時刻');
+  if(!('recordedLocal' in i) && !('takenLocal' in i)) {
+    const recorded=explicitLocal(originalRecorded,i.recordedAt);
+    const taken=i.takenAt && explicitLocal(originalTaken,i.takenAt);
+    if(recorded && (!i.takenAt || (taken && localDay(i.takenAt,taken.offsetMinutes)===i.date))) {
+      i.recordedLocal=recorded;
+      i.takenLocal=taken;
+    }
+  }
+  if(i.slot===null) {
+    const key=[i.medicineId,i.takenAt].join('/');
+    check(!seen.has(key),at,'同じ薬・同じ時刻の頓服が重複しています。');
+    seen.add(key);
+  }
+  if('recordedLocal' in i || 'takenLocal' in i) {
+    validateLocal(i.recordedLocal,i.recordedAt,at+' 操作日時');
+    if(i.takenAt!==null) {
+      validateLocal(i.takenLocal,i.takenAt,at+' 服薬日時');
+      check(localDay(i.takenAt,i.takenLocal.offsetMinutes)===i.date,at+' 服薬日時と記録日');
+    } else check(i.takenLocal===null,at+' 服薬日時');
+  }
+  if('reviewReasons' in i) check(Array.isArray(i.reviewReasons) &&
+    i.reviewReasons.every(s=>nonempty(s) && s.length<=300),at+' 要確認の印');
   if (i.legacy === true) {
     check(meds.get(1)?.legacy && i.version === null && i.dose === null, at + ' 旧実績');
     return;
   }
   if ('legacy' in i) check(i.legacy === false, at + ' 旧実績');
-  if (i.takenAt!==null) check(todayKey(new Date(i.takenAt))===i.date, at+' 服薬日時と記録日');
+  if (i.takenAt!==null && !i.takenLocal) check(plausibleDay(i.takenAt,i.date), at+' 服薬日時と記録日');
   const med = meds.get(i.version);
   check(!!med && (i.slot === null ? med.kind === 'prn' : med.slots.includes(i.slot)), at + ' 予定版・時間帯');
   check(nonempty(i.name) && i.name === med.name && i.unit === (med.unit??''), at + ' 薬名・単位');
   check(i.dose === (doseAt(med, i.slot)??null) && (positive(i.dose) || (med.legacy && i.dose === null)), at + ' 服薬量');
+}
+
+// 構造検査を通った控えを対象に、当時の予定と照合する。控えに元々あった印は信頼しない。
+export function reviewIssues(data) {
+  const meds=new Map(data.medicines.map(m=>[m.id,m]));
+  const plans=new Map(), prns=new Map();
+  const mark=(i,reason)=>{(i.reviewReasons??=[]).push(reason);};
+  for(const i of data.intakes) {
+    delete i.reviewReasons;
+    const source=meds.get(i.medicineId);
+    const m=intakeVersion(source,i);
+    // 改訂当日に変更前の内容で記録済みの場合は、古い版の実績も正当。
+    const until=m.version===source.version ? null : (source.history?.[m.version]??source).effectiveFrom;
+    if((m.effectiveFrom && i.date<m.effectiveFrom) || (until && i.date>until))
+      mark(i,'予定版の適用期間外');
+    // 中止の後に実際に記録した実績は、利用者の判断で残す正当な記録として扱う（v2.0.5）。
+    if(m.startDate && i.date<m.startDate) mark(i,'開始前の記録');
+    else if(i.slot!==null) {
+      if(m.kind!=='regular'||!m.slots.includes(i.slot)) mark(i,'処方と時間帯が不一致');
+      else if(!m.legacy) {
+        if(!plans.has(m)) plans.set(m,makePlan(m));
+        if(!within(plans.get(m),i.date,i.slot)) mark(i,'定時薬の処方期間外');
+      }
+    } else if(m.kind!=='prn') mark(i,'処方と薬の種別が不一致');
+    if(!i.takenLocal && i.takenAt && todayKey(new Date(i.takenAt))!==i.date) mark(i,'旧記録の時差が不明・記録日と端末表示が不一致');
+    if(i.slot===null) {
+      if(!prns.has(source)) prns.set(source,[]);
+      prns.get(source).push(i);
+    }
+  }
+  for(const [source,rows] of prns) {
+    rows.sort((a,b)=>Date.parse(a.takenAt)-Date.parse(b.takenAt));
+    const counts=new Map();
+    for(const [j,i] of rows.entries()) {
+      const med=intakeVersion(source,i);
+      const count=(counts.get(i.date)||0)+1;
+      counts.set(i.date,count);
+      if(med.maxPerDay && count>med.maxPerDay) mark(i,'頓服の1日上限超過');
+      if(j===0) continue;
+      const gap=prnGap(med,source,rows[j-1],Date.parse(i.takenAt));
+      if(gap.short) mark(i,'頓服の登録間隔未満');
+      if(gap.near) mark(i,'5分以内の頓服記録あり');
+    }
+  }
+  return data.intakes.filter(i=>i.reviewReasons).map(i=>
+    [i.date,i.name||meds.get(i.medicineId).name,SLOT_LABEL[i.slot]||'頓服',i.reviewReasons.join('、')].join('　'));
 }
 
 // 戻り値は入力から独立したコピー。検査後の変更が確定処理へ割り込まないようにする。
@@ -209,6 +311,7 @@ export async function prepareBackup(input) {
     }
     versions.set(m.id, byVersion);
   }
+  for (const id of data.settings.removed ?? []) check(!versions.has(id), '設定・削除した薬の番号', '残っている薬と番号が重なっています。');
   const ids = new Set(), seen = new Set();
   for (const [n, i] of data.intakes.entries()) {
     const at = '記録 ' + (n + 1) + '件目';

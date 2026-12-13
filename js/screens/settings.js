@@ -1,12 +1,14 @@
 // 設定（設計書 3.6）：締め時刻、控えの書き出し・読み込み、使い方
 import { add } from '../ui.js';
 import * as db from '../db.js';
-import { state, save, refresh, go } from '../app.js';
-import { SLOTS, SLOT_LABEL, DEFAULT_DEADLINES, dateKey } from '../rules.js';
+import { seal,verify,MAX_BYTES,checkSize } from '../integrity.js';
+import { reviewIssues } from '../backup.js';
+import { state, save, refresh, go, checkFile } from '../app.js';
+import { SLOTS, SLOT_LABEL, DEFAULT_DEADLINES, dateKey, todayKey, stoppedBy } from '../rules.js';
 import { h, alertBox, confirmBox, toast, message } from '../ui.js';
 import { fileState } from '../filestore.js';
 
-const LAST_AT='okusuri-v2-last-at';
+const LAST_AT='okusuri-v203-confirmed-at';
 const REMIND_DAYS=14;
 // iPhone・iPad（iPadOS はパソコン表示を名乗るため、触れる画面かどうかでも見分ける）
 const IS_IOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
@@ -30,7 +32,7 @@ function timeOptions(selected) {
 
 export function renderSettings(main) {
   const revision=state.revision;
-  const hasBed=state.meds.some(m=>!m.stopDate&&m.slots?.includes('bedtime'));
+  const hasBed=state.meds.some(m=>!stoppedBy(m,todayKey(new Date()))&&m.slots?.includes('bedtime'));
   const selects = Object.fromEntries(SLOTS.map((s) => [s, h('select', { 'aria-label': `${SLOT_LABEL[s]}の締め時刻` }, timeOptions(state.deadlines[s]))]));
   const fileInput = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
   fileInput.addEventListener('change', () => {
@@ -41,7 +43,7 @@ export function renderSettings(main) {
 
   add(main, 
     h('h1',{text:'設定'}),
-    h('p',{class:'small',text:'お薬チェック　修正版 v2.0.2'}),
+    h('p',{class:'small',text:'お薬チェック　修正版 v2.0.5'}),
     h('p',{class:'notice',text:state.offline?'圏外での利用準備ができています。':'圏外の準備を確認できません。通信できる場所で開き直してください。'}),
     state.persistent?null:h('p',{class:'notice',text:'記録の長期保存が保証されていません。控えを保存してください。'}),
 
@@ -53,10 +55,12 @@ export function renderSettings(main) {
       h('button', { type: 'button', text: '初めの時刻に戻す', onclick: resetDeadlines })),
 
     h('h2', { text: '記録の控え' }),
+    h('p',{class:'small',text:'使用量 '+(state.bytes<10486?'0.01 MB未満':(state.bytes/1048576).toFixed(2)+' MB')+' ／ 64 MB（残り '+Math.max(0,(MAX_BYTES-state.bytes)/1048576).toFixed(2)+' MB）'}),
+    h('progress',{max:MAX_BYTES,value:state.bytes,'aria-label':'記録の使用量'}),
     fileState.mode?h('div', { class: 'notice' },
-      h('p', { text: 'このパソコンでは、記録を次のファイルに自動で保存しています。' }),
-      h('p', { class: 'small', text: fileState.path||'（起動ウィンドウが閉じているため確認できません）' }),
-      h('p', { class: 'small', text: '同じフォルダの「自動控え」に、1日1つ・最大30日分の控えも自動で残します。前の日の状態に戻すときは、その控えを下の「控えを読み込む」で選びます。' }))
+      h('p',{class:'small',id:'file-detail',text:document.getElementById('status').textContent+'　'+fileState.path}),
+      h('button',{type:'button',text:'再同期',onclick:()=>checkFile(true).catch(message)}),
+      h('p', { class: 'small', text: '同じフォルダの「自動控え」に、記録を保存した日ごとに最大30日分の控えを残します。競合時の退避は別に残ります。前の日の状態に戻すときは、その控えを下の「控えを読み込む」で選びます。' }))
     :h('div', { class: 'notice' },
       h('p', { text: '記録はこの端末の中だけにあります。端末の故障や買い替えに備えて、2週間に1回くらい控えを書き出してください。' }),
       h('p', { class: 'small', text: IS_IOS?'控えは「ファイル」アプリの「お薬チェック」フォルダに保存してください（書き出すときに選べます）。'
@@ -68,7 +72,7 @@ export function renderSettings(main) {
 
     h('p',{class:'small',text:'旧版から移すときは、旧版の控えを読み込みます。旧版の記録は変更されません。'}),
     h('p',{class:'small',text:'控えには薬と写真が含まれ、暗号化されません。端末内の安全な場所に保存し、ファイルがあることを確認してください。'}),
-    h('p',{class:'small',text:'前回の書き出し操作　'+(lastExport()||'未確認')}),
+    h('p',{class:'small',text:'前回の保存確認　'+(lastExport()||'未確認')}),
     h('h2', { text: '使い方' }),
     h('div', { class: 'card' },
       h('h3', { text: 'ホーム画面に置く' }),
@@ -96,7 +100,7 @@ export function renderSettings(main) {
 
 async function exportBackup() {
   // 共有画面は「押した直後」にしか開けないため、ファイルを先に用意してから確認する
-  const data = await db.exportAll();
+  const data = await seal(await db.exportAll());
   await db.prepareBackup(data);
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const name = `お薬チェック_控え_${dateKey(new Date()).replaceAll('-', '')}.json`;
@@ -118,22 +122,29 @@ async function exportBackup() {
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
-  try{localStorage.setItem('okusuri-v2-last',new Date().toLocaleString('ja-JP'));localStorage.setItem(LAST_AT,new Date().toISOString());}catch{}
-  toast('保存先でファイルをご確認ください');await refresh();
+  if(!await alertBox({kind:'info',title:'ファイルを保存できましたか？',
+    lines:[name,'保存先にファイルがあることを確認してから「はい」を押してください。'],
+    buttons:[{label:'まだ確認できない',value:false},{label:'はい',value:true,class:'primary'}]}))return;
+  try{localStorage.setItem('okusuri-v203-confirmed',new Date().toLocaleString('ja-JP'));localStorage.setItem(LAST_AT,new Date().toISOString());}catch{}
+  toast(lastExport()?'控えの保存を確認しました':'端末に確認日時を保存できませんでした');await refresh();
 }
-const MAX_BYTES=64*1024*1024;
-function lastExport(){try{return localStorage.getItem('okusuri-v2-last');}catch{return null;}}
+export function lastExport(){try{return localStorage.getItem('okusuri-v203-confirmed');}catch{return null;}}
 
 async function importBackup(file,revision) {
   if(file.size>MAX_BYTES) throw Error('64MBを超える控えは読み込めません。');
   let data;
   try{data=JSON.parse(await file.text());}catch{throw Error('控えファイルの内容を読み取れません。');}
+  const signed=await verify(data);
   const ready=await db.prepareBackup(data);
-  const lines=['現在　薬 '+state.meds.length+'件・記録 '+state.intakes.length+'件',
+  delete ready.sha256;delete ready.integrity;delete ready.fileRevision;
+  const issues=reviewIssues(ready);
+  checkSize(ready);
+  const lines=[...(fileState.broken?['破損したPC原本を退避して復旧します。']:[]),signed?'SHA-256 一致':'旧形式のため照合値がありません。ご自身の控えか確認してください。',
+    ...issues.map(s=>'要確認　'+s),'現在　薬 '+state.meds.length+'件・記録 '+state.intakes.length+'件',
     '控え　薬 '+ready.medicines.length+'件・記録 '+ready.intakes.length+'件',
     data.format===1?'旧版から移します。日数のない薬は期間未確認になります。':'修正版の控えです。',
     '現在の修正版の記録をすべて置き換えます。'];
-  if(!await confirmBox('検証済みの控えを読み込みますか？',lines,'置き換える','danger'))return;
+  if(!await confirmBox('控えを読み込みますか？',lines,'置き換える','danger'))return;
   if(!ready.medicines.length&&!await confirmBox('空の控えです',['すべての記録を消すことになります。'],'空にする','danger'))return;
   ready.settings.ack={};
   await save(ready,revision,true);

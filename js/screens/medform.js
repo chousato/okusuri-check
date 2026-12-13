@@ -1,9 +1,9 @@
 import {state,save,go} from '../app.js';
-import {add,h,confirmBox,message,toast,period,balance} from '../ui.js';
-import {SLOTS,SLOT_LABEL,todayKey,dateKey} from '../rules.js';
-import {units,SCALE,makePlan,revise,validDate} from '../plan.js';
+import {add,h,confirmBox,message,toast,period,balance,alertBox,formBox,stopText,formatDateJa} from '../ui.js';
+import {SLOTS,SLOT_LABEL,todayKey,dateKey,stoppedBy} from '../rules.js';
+import {units,SCALE,makePlan,revise,validDate,inventory,stockNotice} from '../plan.js';
 import {resizePhoto} from '../photo.js';
-import {registerBatch} from '../records.js';
+import {registerBatch,removeMedicine,stopMedicine,cancelStop} from '../records.js';
 
 const field=(label,control)=>h('label',{class:'field'},h('span',{class:'lbl',text:label}),control);
 const input=(type,value,attrs={})=>h('input',{type,value:value??'',...attrs});
@@ -126,7 +126,7 @@ export function medForm(initial={},common=null) {
 export async function confirmDuplicates(values) {
   const norm=s=>s.normalize('NFKC').replace(/\s/g,'').toLowerCase();
   const duplicates=[];
-  const prior=state.meds.filter(m=>!m.stopDate);
+  const prior=state.meds.filter(m=>!stoppedBy(m,todayKey(new Date())));
   for (const m of values) {
     const matches=prior.filter(p=>norm(p.name)===norm(m.name));
     for (const p of matches) duplicates.push(m.name+'　'+period(p)+'　'+balance(p,state.intakes)+' ／ 今回 '+period(m));
@@ -142,13 +142,22 @@ export function renderMedEdit(main,{id}={}) {
   const revision=state.revision;
   const today=todayKey(new Date());
   const form=medForm(old||{});
-  const submit=h('button',{class:'wide primary',text:old?'変更内容を保存':'登録する',onclick:async()=>{
+  const submit=h('button',{class:'wide primary',text:old?'変更内容を保存する':'登録する',onclick:async()=>{
     if(submit.disabled)return;
     submit.disabled=true;
     try{
       const value=form.read();
       if(!old && !await confirmDuplicates([value]))return;
-      if(old&&!await confirmBox('今日からの予定を変更しますか？',[value.name,period(value),'昨日までの予定と記録済みの実績は保持します。'],'変更する'))return;
+      if(old){
+        // 保存後と同じ形（履歴付き）で残量を確かめ、開始日の変更による数え直しを反映する。
+        const next=revise(old,value,today);
+        const stock=inventory(next,state.intakes,next.dose);
+        const lines=[value.name,period(value),'昨日までの予定と記録済みの実績は保持します。'];
+        if(old.stopDate)lines.push(stopText(old,true)+'の指定は、そのまま残ります。');
+        if(stock.status!=='ok' && (next.total!=null || old.total!=null))
+          lines.push('要確認　'+stockNotice(next,stock)+'。これまでの記録と変更後の処方を照合してください。');
+        if(!await confirmBox('今日からの予定を変更しますか？',lines,'変更する'))return;
+      }
       await save(data=>{
         if(todayKey(new Date())!==today)throw Error('日付が変わりました。開き直してください。');
         if(old) data.medicines=data.medicines.map(m=>m.id===id?revise(m,value,today):m);
@@ -157,15 +166,84 @@ export function renderMedEdit(main,{id}={}) {
       toast('保存しました');await go('meds');
     }catch(e){await message(e);}finally{submit.disabled=false;}
   }});
-  add(main,h('h1',{text:old?'お薬の内容を直す':'手で入力して登録'}),form.el,submit,
-    old?h('button',{class:'wide danger',text:'この薬を中止する',onclick:async()=>{
-      if(!await confirmBox('今日からの予定を中止しますか？',[old.name,'これまでの実績は残ります。'],'中止する','danger'))return;
-      try{
-        await save(data=>{
-          if(today!==todayKey(new Date()))throw Error('日付が変わりました。');
-          data.medicines=data.medicines.map(m=>m.id===id?revise(m,{...m,stopDate:today},today):m);
-        },revision);
-        await go('meds');
-      }catch(e){await message(e);}
-    }}):null,h('button',{class:'wide',text:'保存せず戻る',onclick:()=>go('meds')}));
+  add(main,h('h1',{text:old?'お薬の内容を直す':'手で入力して登録'}),form.el,submit);
+  // 新規登録の画面には中止・削除を出さない。
+  if(old){
+    const planned=old.stopDate&&!stoppedBy(old,today);
+    if(planned)add(main,h('div',{class:'notice'},h('p',{text:stopText(old,true)+'予定です。'}),
+      h('button',{class:'wide',text:'中止予定を取り消す',onclick:()=>undoStop(old,revision)})));
+    const stopButton=h('button',{class:'wide stop',text:planned?'中止する日時を変更する':'この薬を中止する',
+      onclick:()=>stopFlow(old,revision,stopButton)});
+    const deleteButton=h('button',{class:'wide danger primary',text:'この薬を削除する',
+      onclick:()=>deleteMedicine(old,revision,deleteButton)});
+    add(main,stopButton,deleteButton);
+  }
+  add(main,h('button',{class:'wide',text:'保存せず戻る',onclick:()=>go('meds')}));
+}
+
+// 中止日時の指定画面。定時薬は日付と時間帯、頓服は日付だけを選ぶ。
+export function askStop(m) {
+  const today=todayKey(new Date());
+  const regular=m.kind==='regular';
+  const day=input('date',m.stopDate||today,{'aria-label':'中止する日'});
+  const shift=n=>{const t=new Date(todayKey(new Date())+'T12:00:00');t.setDate(t.getDate()+n);day.value=dateKey(t);};
+  const group='stop-'+(++seq);
+  const radios=SLOTS.map(s=>input('radio',s,{name:group,checked:s===(m.stopSlot||'morning')}));
+  const error=h('p',{class:'red',role:'alert'});
+  return formBox(close=>h('div',{class:'dialog info stop-dialog',role:'dialog','aria-modal':'true','aria-labelledby':'dlg-title'},
+    h('p',{class:'dlg-title',id:'dlg-title',tabindex:'-1',text:'いつから中止しますか？'}),
+    h('p',{class:'dlg-line strong',text:'薬名：'+m.name}),
+    field('中止する日',day),
+    h('div',{class:'btn-row stop-quick'},
+      h('button',{type:'button',text:'昨日',onclick:()=>shift(-1)}),
+      h('button',{type:'button',text:'今日',onclick:()=>shift(0)}),
+      h('button',{type:'button',text:'明日',onclick:()=>shift(1)})),
+    regular?h('div',{},h('p',{class:'lbl',text:'中止する時間帯'}),
+      h('div',{class:'choice-row'},radios.map((r,i)=>h('label',{class:'choice'},r,SLOT_LABEL[SLOTS[i]]+'から')))):null,
+    h('p',{class:'dlg-note',text:'これまでに記録した服薬実績は削除されません。'+(regular?'指定した時間帯から後の予定がなくなります。':'指定した日から後は記録の対象から外れます。')}),
+    error,
+    h('div',{class:'btn-row'},
+      h('button',{type:'button','data-cancel':true,text:'やめる',onclick:()=>close(false)}),
+      h('button',{type:'button',class:'stop primary',text:'中止する',onclick:()=>{
+        if(!validDate(day.value)){error.textContent='中止する日を正しく入れてください。';return;}
+        close({date:day.value,slot:regular?radios.find(r=>r.checked)?.value||'morning':null});
+      }}))));
+}
+
+let busy=false; // 中止・削除の連打で二重に処理しない
+async function stopFlow(m,revision,button) {
+  if(busy)return;
+  busy=true;if(button)button.disabled=true;
+  try{
+    const pick=await askStop(m);
+    if(!pick)return;
+    await save(data=>stopMedicine(data,m.id,pick.date,pick.slot),revision);
+    toast(pick.date>todayKey(new Date())?'中止を予定しました':'中止しました');await go('meds');
+  }catch(e){await message(e);}finally{busy=false;if(button)button.disabled=false;}
+}
+async function undoStop(m,revision) {
+  if(busy)return;
+  busy=true;
+  try{
+    if(!await confirmBox('中止予定を取り消しますか？',[m.name,stopText(m,true)+'の予定を取り消します。','元の処方期間のまま予定を続けます。'],'取り消す'))return;
+    await save(data=>cancelStop(data,m.id),revision);
+    toast('中止予定を取り消しました');await go('meds');
+  }catch(e){await message(e);}finally{busy=false;}
+}
+
+// 完全削除。確認は1回だけで、初めは「やめる」を選んだ状態にする。
+export async function deleteMedicine(m,revision,button) {
+  if(busy)return;
+  busy=true;if(button)button.disabled=true;
+  try{
+    const count=state.intakes.filter(i=>i.medicineId===m.id).length;
+    const created=m.createdAt&&Number.isFinite(Date.parse(m.createdAt))?formatDateJa(dateKey(new Date(m.createdAt)),true):null;
+    const ok=await alertBox({kind:'warn',title:'この薬を削除しますか？',lines:[
+      {text:'薬名：'+m.name,strong:true},created?'登録日：'+created:null,'服薬記録：'+count+'件',
+      'この薬の予定、写真、これまでの服薬記録がすべて削除されます。',{text:'この操作は取り消せません。',strong:true}].filter(Boolean),
+      buttons:[{label:'やめる',value:false},{label:'削除する',value:true,class:'danger primary'}],focusCancel:true});
+    if(!ok)return;
+    await save(data=>removeMedicine(data,m.id),revision);
+    toast('削除しました');await go('meds');
+  }catch(e){await message(e);}finally{busy=false;if(button)button.disabled=false;}
 }

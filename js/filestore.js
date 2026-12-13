@@ -1,6 +1,6 @@
 // パソコン用：起動ウィンドウ（start.py）を通して、記録をファイルにも保存する。
 // スマホ・タブレット（GitHub Pages など）には窓口（api）が無いので、何もしない。
-// ファイルが「正」：開いたとき・15秒ごとにファイルの世代を確かめ、変わっていれば読み直す。
+// 競合時には退避・統合：開いたとき・15秒ごとにファイルの世代を確かめ、変わっていれば読み直す。
 // 世代と「未保存あり」は localStorage に置き、同じブラウザの別タブ・再起動後も引き継ぐ。
 
 const KEY = { mode: 'okusuri-v2-file-mode', rev: 'okusuri-v2-file-rev', dirty: 'okusuri-v2-file-dirty' };
@@ -18,6 +18,7 @@ function write(key, value) {
 }
 
 export const fileState = {
+  backupPending:false, paused:false, token:null,
   mode: false,     // このパソコンでファイル保存を使っている
   ok: false,       // いまファイルに届いている
   broken: false,   // ファイルの内容を確認できない（上書きしない）
@@ -28,84 +29,49 @@ export const fileState = {
   set dirty(v) { write(KEY.dirty, v ? '1' : null); },
 };
 
-async function getJson(path) {
-  const r = await fetch('api/' + path, { cache: 'no-store', headers: HEADERS });
-  if (r.status === 404 && !r.headers.get('content-type')?.includes('json')) return null; // 窓口が無い
-  if (!r.ok) throw Error('記録ファイルを読み取れません。');
-  return r.json();
+import {seal} from './integrity.js';
+export async function request(path,payload){
+  const writing=payload!==undefined;
+  const response=await fetch('api/'+path,{cache:'no-store',headers:writing?{...HEADERS,'Content-Type':'application/json'}:HEADERS,
+    ...(writing?{method:'PUT',body:JSON.stringify(payload)}:{})});
+  if(!response.headers.get('content-type')?.includes('json'))throw Error('起動ウィンドウを確認してください。');
+  const result=await response.json();
+  if(result.corrupt){
+    Object.assign(fileState,{ok:true,broken:true,token:result.token,path:result.path});
+    return result;
+  }
+  if(!response.ok){
+    const e=Error(response.status===409?'別の画面で更新されました。再同期してください。':
+      response.status===413?'64MBの上限を超えています。':'保存先の空き容量と書き込み権限を確認してください。');
+    e.status=response.status;throw e;
+  }
+  return result;
 }
-
-/** 起動時：窓口があるか確かめる。前にファイル保存を使っていたのに届かないときは ok=false。 */
-export async function detect() {
-  try {
-    const info = await getJson('rev');
-    if (info) {
-      Object.assign(fileState, { mode: true, ok: true, path: info.path });
-      write(KEY.mode, '1');
-      return true;
-    }
-  } catch { /* 起動ウィンドウが閉じている */ }
-  fileState.mode = read(KEY.mode) === '1';
-  fileState.ok = false;
-  return false;
-}
-
-/** ファイルの世代だけを尋ねる（軽い）。届かなければ null。 */
-export async function peekRevision() {
-  try {
-    const info = await getJson('rev');
-    fileState.ok = !!info;
-    return info ? info.fileRevision : null;
-  } catch {
-    fileState.ok = false;
-    return null;
+export async function detect(){
+  try{
+    const info=await request('rev');
+    if(!info.corrupt&&!Number.isSafeInteger(info.fileRevision))throw Error();
+    Object.assign(fileState,{mode:true,ok:true,path:info.path,backupPending:!!info.backupPending});
+    write(KEY.mode,'1');return true;
+  }catch{
+    fileState.mode=read(KEY.mode)==='1'||location.hostname==='127.0.0.1'&&location.port==='8124';
+    fileState.ok=false;return false;
   }
 }
-
-/** ファイルの記録を読む。{ revision, data|null } */
-export async function pull() {
-  const info = await getJson('data');
-  if (!info) throw Error('記録ファイルの窓口が見つかりません。');
-  fileState.ok = true;
-  return { revision: info.fileRevision, data: info.data };
+export async function push(data,base,recover=false){
+  const signed=await seal(data);
+  const info=await request(recover?'recover':'data',recover?{token:fileState.token,data:signed}:{base,data:signed});
+  if(info.corrupt||!Number.isSafeInteger(info.fileRevision))throw Error('記録ファイルを確認してください。');
+  fileState.backupPending=!!info.backupPending;
+  return info.fileRevision;
 }
-
-/** ファイルへ書く。'saved' | 'conflict'（ほかの画面が先に書いた）| 'offline' | 'failed' */
-export async function push(data) {
-  const body = JSON.stringify({ base: fileState.revision ?? 0, data });
-  let r;
-  try {
-    r = await fetch('api/data', {
-      method: 'PUT', cache: 'no-store', body,
-      headers: { ...HEADERS, 'Content-Type': 'application/json' },
-    });
-  } catch {
-    Object.assign(fileState, { ok: false, dirty: true });
-    return 'offline';
-  }
-  if (r.status === 409) { fileState.ok = true; return 'conflict'; }
-  if (!r.ok) {
-    Object.assign(fileState, { ok: false, dirty: true });
-    return 'failed';
-  }
-  const { fileRevision } = await r.json();
-  Object.assign(fileState, { ok: true, dirty: false, revision: fileRevision });
-  return 'saved';
+export function sameRecords(a,b){
+  const pick=d=>JSON.stringify([d.medicines,d.intakes,d.settings?.deadlines??null,d.settings?.ack??null,d.settings?.removed??null]);
+  return pick(a)===pick(b);
 }
-
-/** ファイルとブラウザの記録が同じか（世代・書き出し日時は比べない） */
-export function sameRecords(a, b) {
-  const pick = (d) => JSON.stringify([d.medicines, d.intakes, d.settings?.deadlines ?? null, d.settings?.ack ?? null]);
-  return pick(a) === pick(b);
-}
-
-/**
- * 起動時・復帰時にファイルとブラウザをそろえる手順を決める（画面や保存処理から独立させて試験する）。
- * stored：このブラウザが最後にそろえたファイルの世代、dirty：ファイルに書けなかった変更があるか
- */
-export function decide({ fileData, fileRevision, local, stored, dirty }) {
-  if (fileData === null) return 'create';                 // ファイルがまだ無い：今の記録で作る
-  if (sameRecords(fileData, local)) return 'same';
-  if (dirty && stored === fileRevision) return 'upload';   // 閉じている間の変更を書く（ファイルは変わっていない）
-  return dirty ? 'import-lost' : 'import';                 // ファイルが正。dirty なら閉じている間の変更は失われる
+export function decide({fileData,fileRevision,local,stored,dirty}){
+  if(fileData===null)return 'create';
+  if(sameRecords(fileData,local))return 'same';
+  if(dirty&&stored===fileRevision)return 'upload';
+  return dirty?'merge':'import';
 }

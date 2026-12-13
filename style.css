@@ -265,3 +265,16 @@ summary { padding: 16px 0; font-weight: bold; color: var(--green); cursor: point
 .start-quick > button { flex: 1 1 0; min-height:50px; padding:4px; }
 .day-cell button {word-break:normal;}
 #sync, #filewarn {margin:8px;}
+
+#status { position:sticky; top:0; z-index:3; text-align:center; padding:4px 8px; font-size:0.9rem; font-weight:bold; background:#e1f6e9; color:#175735; }
+#status[data-level="wait"] { background:#fff2c5;color:#764800; }
+#status[data-level="error"] { background:#ffe1df;color:#8b111a; }
+#file-detail,.dlg-line {overflow-wrap:anywhere}
+progress {width:100%;accent-color:var(--green)}
+/* v2.0.5：中止は茶色の枠、削除は赤。中止日時の指定画面 */
+button.stop { border-color: #8a5300; color: #6b4000; background: #fff7d6; }
+button.stop.primary { background: #8a5300; color: #fff; }
+.stop-dialog .red { color: var(--red); font-weight: bold; }
+.stop-dialog .field input { font-size: 1.2rem; min-height: 56px; }
+.stop-dialog .choice { flex: 1 1 calc(50% - 10px); white-space: nowrap; }
+.stop-quick button { flex: 1 1 80px; }

@@ -1,6 +1,6 @@
 // 判定のきまり（設計書 5章）。画面や保存には触らない「計算だけ」の部品なので、自動テストで確かめる。
 
-import { SLOTS, makePlan, within, versionOn, doseAt, lastOf } from './plan.js';
+import { SLOTS, makePlan, within, versionOn, doseAt, lastOf, intakeVersion } from './plan.js';
 export { SLOTS };
 export const SLOT_LABEL = { morning: '朝', noon: '昼', evening: '晩', bedtime: '寝る前' };
 export const DEFAULT_DEADLINES = { morning: '10:00', noon: '15:00', evening: '21:00', bedtime: '24:00' };
@@ -39,11 +39,38 @@ export function toMinutes(hhmm) {
   return h * 60 + m;
 }
 
-/** その日に飲む予定の薬か（飲み始めた日 ≦ その日 ＜ 中止した日） */
-export function isActiveOn(med, date) {
+// 中止は「日付＋時間帯」から先を止める。指定した時間帯そのものも中止に含む（朝＜昼＜晩＜寝る前）。
+// 頓服（時間帯なし）はその日から中止。時間帯の指定がない旧形式の中止は、その日の朝からとみなす。
+function reached(date, slot, fromDate, fromSlot) {
+  if (date !== fromDate) return date > fromDate;
+  return !slot || SLOTS.indexOf(slot) >= SLOTS.indexOf(fromSlot || 'morning');
+}
+
+/**
+ * その日・時間帯が中止に当たるか。
+ * med は薬の本体（今の版）。中止の指定は処方の版と別に持つため、過去の版の期間にも効く。
+ * pauses は「今日から再開」で閉じた中止期間（until の日から再開）。
+ * version には v2.0.4 以前の「版ごとの中止」を持つ過去の版を渡す。
+ */
+export function stoppedAt(med, date, slot = null, version = med) {
+  if (med.stopDate && reached(date, slot, med.stopDate, med.stopSlot)) return true;
+  if (Array.isArray(med.pauses)) {
+    for (const p of med.pauses) if (date < p.until && reached(date, slot, p.date, p.slot)) return true;
+  }
+  return version !== med && !!version?.stopDate && reached(date, slot, version.stopDate, version.stopSlot);
+}
+
+/** 中止の時点を過ぎ、その日から先の予定がない薬（「中止した薬」の一覧に入る） */
+export function stoppedBy(med, date) {
+  if (!med.stopDate) return false;
+  return med.stopDate < date || (med.stopDate === date && (med.kind !== 'regular' || (med.stopSlot || 'morning') === 'morning'));
+}
+
+/** その日に1回でも飲む予定がある薬か（飲み始めた日 ≦ その日、かつ中止に当たらない時間帯がある） */
+export function isActiveOn(med, date, source = med) {
   if (med.startDate && med.startDate > date) return false;
-  if (med.stopDate && med.stopDate <= date) return false;
-  return true;
+  if (med.kind === 'prn') return !stoppedAt(source, date, null, med);
+  return SLOTS.some((s) => !stoppedAt(source, date, s, med));
 }
 
 /** その日に飲む定時薬を「薬×時間帯」の組で返す（時間帯の順） */
@@ -51,10 +78,10 @@ export function scheduledItems(meds, date) {
   const out = [];
   for (const source of meds) {
     const med = versionOn(source,date);
-    if (!med || med.kind !== 'regular' || !isActiveOn(med,date)) continue;
+    if (!med || med.kind !== 'regular' || (med.startDate && med.startDate > date)) continue;
     const plan = !med.legacy && (med.days!=null || med.total!=null) ? makePlan(med) : null;
     for (const slot of SLOTS) {
-      if (med.slots?.includes(slot) && (!plan || within(plan,date,slot))) {
+      if (med.slots?.includes(slot) && (!plan || within(plan,date,slot)) && !stoppedAt(source,date,slot,med)) {
         out.push({med:med.doses ? {...med,dose:doseAt(med,slot)} : med, slot});
       }
     }
@@ -64,7 +91,12 @@ export function scheduledItems(meds, date) {
 
 /** その日に使える頓服薬 */
 export function prnMeds(meds, date) {
-  return meds.map(m=>versionOn(m,date)).filter((m) => m?.kind === 'prn' && isActiveOn(m, date));
+  const out = [];
+  for (const source of meds) {
+    const m = versionOn(source, date);
+    if (m?.kind === 'prn' && isActiveOn(m, date, source)) out.push(m);
+  }
+  return out;
 }
 
 /** 薬のある時間帯だけを返す（寝る前の薬がなければ「寝る前」を出さない：F-37） */
@@ -113,27 +145,43 @@ export function checkRegular(intakes, medicineId, date, slot) {
   return existing ? { ok: false, reason: 'duplicate', intake: existing } : { ok: true };
 }
 
-/** 頓服薬の確認：1日の上限回数・前回からの間隔（F-34） */
-export function checkPrn(med, intakes, now) {
+// 変更前後のどちらの処方にも反しないか、各実績の予定版を参照する。
+export function prnGap(med, source, record, time) {
+  const other=intakeVersion(source,record);
+  const hours=Math.max(med.minIntervalHours||0,other?.minIntervalHours||0);
+  const ms=Math.abs(time-Date.parse(record.takenAt));
+  return {hours,ms,short:ms<hours*3600000,near:ms<=5*60000};
+}
+
+/** 間隔の不足と、間隔未設定でも確認する近接記録は区別する。 */
+export function checkPrn(med, intakes, now, source=med) {
   const date = todayKey(now);
   const mine = intakes
     .filter((i) => i.medicineId === med.id && !i.slot)
     .sort((a, b) => new Date(a.takenAt)-new Date(b.takenAt));
   const todayCount = mine.filter((i) => i.date === date).length;
+  if(mine.some(i=>Date.parse(i.takenAt)===+now)) return {ok:false,reason:'duplicate'};
   if (med.maxPerDay && todayCount >= med.maxPerDay) {
     return { ok: false, reason: 'max', count: todayCount, max: med.maxPerDay };
   }
-  const following = mine.find(i => new Date(i.takenAt)>now);
-  if (following && med.minIntervalHours && new Date(following.takenAt)-now < med.minIntervalHours*3600000) {
-    return {ok:false,reason:'following',following:new Date(following.takenAt)};
+  const last = lastOf(mine, i=>Date.parse(i.takenAt)<now);
+  const following = mine.find(i=>Date.parse(i.takenAt)>now);
+  const warnings=[];
+  let violation;
+  for(const record of [last,following]) {
+    if(!record) continue;
+    const gap=prnGap(med,source,record,now);
+    const side=record===last?'前':'後';
+    if(gap.short) {
+      warnings.push(side+'の記録との間隔が登録した'+gap.hours+'時間より短くなります。');
+      violation=record===last ? {reason:'interval',lastAt:new Date(last.takenAt),
+        nextAt:new Date(Date.parse(last.takenAt)+gap.hours*3600000)} :
+        {reason:'following',following:new Date(following.takenAt)};
+    }
+    if(gap.near) warnings.push('この時刻の'+side+'5分以内に同じ薬の記録があります。重複していませんか？');
   }
-  const last = lastOf(mine, i=>new Date(i.takenAt)<=now);
-  if (med.minIntervalHours && last) {
-    const lastAt = new Date(last.takenAt);
-    const nextAt = new Date(lastAt.getTime() + med.minIntervalHours * 3600 * 1000);
-    if (now < nextAt) return { ok: false, reason: 'interval', lastAt, nextAt };
-  }
-  return { ok: true, count: todayCount };
+  if(violation) return {ok:false,...violation,warnings};
+  return {ok:true,count:todayCount,warnings};
 }
 
 /** まとめた印：none 予定なし ／ future 未来 ／ all 全部飲んだ ／ missed 飲み忘れあり ／ pending まだ途中 */
@@ -176,4 +224,14 @@ export function slotMark(meds, intakes, date, slot, now, deadlines = DEFAULT_DEA
 /** 今の時間帯（締め時刻をまだ過ぎていない最初の時間帯。全部過ぎたら最後） */
 export function currentSlot(slots, now, deadlines = DEFAULT_DEADLINES) {
   return slots.find((s) => !deadlinePassed(s, now, deadlines)) ?? slots[slots.length - 1] ?? null;
+}
+
+// カレンダー描画1回につき全履歴を1回だけ走査する。
+export function byDate(logs){
+  const days=new Map();
+  for(const record of logs){
+    if(!days.has(record.date))days.set(record.date,[]);
+    days.get(record.date).push(record);
+  }
+  return date=>days.get(date)||[];
 }

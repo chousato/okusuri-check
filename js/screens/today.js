@@ -1,12 +1,12 @@
 // 今日の薬（設計書 3.1）。薬1つずつ「飲んだ」を記録し、重複は警告で止める。
 import { add } from '../ui.js';
-import {addIntake,removeIntake} from '../records.js';
+import {addIntake,removeIntake,assessIntake} from '../records.js';
 import {makePlan} from '../plan.js';
-import {actualTime,balance,message} from '../ui.js';
+import {actualTime,balance,message,reviewMark} from '../ui.js';
 import { state, save, refresh, go } from '../app.js';
-import { backupDue } from './settings.js';
+import { backupDue, lastExport } from './settings.js';
 import {
-  SLOT_LABEL, addDays, dayItems, prnMeds, visibleSlots, itemStatus, currentSlot, checkRegular, checkPrn, todayKey } from '../rules.js';
+  SLOTS, SLOT_LABEL, addDays, dayItems, prnMeds, itemStatus, currentSlot, checkRegular, todayKey, stoppedAt } from '../rules.js';
 import { h, alertBox, confirmBox, toast, formatDateJa, formatTime, formatDose, photoEl } from '../ui.js';
 
 let busy = false; // 2回続けて押されても1回だけ記録する
@@ -19,14 +19,17 @@ export function renderToday(main) {
     h('p', { class: 'muted', text: `いま ${formatTime(now)}` }),
   );
 
-  const slots = visibleSlots(state.meds, date);
+  // 予定の時間帯に加え、中止後に記録済みの実績がある時間帯も表示する。
+  const items = dayItems(state.meds, state.intakes, date);
+  const slots = SLOTS.filter((s) => items.some((i) => i.slot === s));
   const prns = prnMeds(state.meds, date);
   if(backupDue(now))add(main,h('div',{class:'notice'},
-    h('p',{text:'控えを2週間以上保存していません。端末の故障に備えて、控えを保存してください。'}),
+    h('p',{text:lastExport()?'控えを2週間以上保存していません。端末の故障に備えて、控えを保存してください。':
+      '端末の故障に備えて、最初の控えを保存しましょう。'}),
     h('button',{type:'button',class:'wide',text:'設定で控えを保存する',onclick:()=>go('settings')})));
 
-  const ending=state.meds.filter(m=>!m.stopDate&&m.kind==='regular'&&!m.legacy)
-    .map(m=>({m,last:makePlan(m).last})).filter(({last})=>last.date===date||last.date===addDays(date,-1));
+  const ending=state.meds.filter(m=>m.kind==='regular'&&!m.legacy)
+    .map(m=>({m,last:makePlan(m).last})).filter(({m,last})=>(last.date===date||last.date===addDays(date,-1))&&!stoppedAt(m,last.date,last.slot));
   if(ending.length)add(main,h('div',{class:'notice'},
     h('strong',{text:'最終予定と残量の確認'}),
     ending.map(({m,last})=>h('p',{text:m.name+'　'+(last.date===date?'今日':'昨日')+'の'+SLOT_LABEL[last.slot]+'までの予定 ／ '+balance(m,state.intakes)})),
@@ -40,7 +43,6 @@ export function renderToday(main) {
     return;
   }
 
-  const items = dayItems(state.meds, state.intakes, date);
   const cur = currentSlot(slots, now, state.deadlines);
 
   for (const slot of slots) {
@@ -64,8 +66,9 @@ export function renderToday(main) {
 
 function regularCard(item, date, now) {
   const st = itemStatus(item, state.intakes, date, now, state.deadlines);
+  const source=state.meds.find(m=>m.id===item.med.id);
   const stateText = {
-    taken: () => `✓ 記録済み　${actualTime(st.intake.takenAt)}`,
+    taken: () => `✓ 記録済み　${actualTime(st.intake)}${reviewMark(st.intake)}`,
     missed: () => '！ 未記録（飲み忘れの可能性）',
     pending: () => 'まだ（飲んだら押してください）',
   }[st.state]();
@@ -79,7 +82,7 @@ function regularCard(item, date, now) {
   h('div', { class: 'info' },
     h('div', { class: 'name', text: item.med.name }),
     h('div', { class: 'dose', text: formatDose(item.med) }),
-    !item.med.legacy?h('p',{class:'small',text:balance(item.med,state.intakes)}):null,
+    !source.legacy?h('p',{class:'small',text:balance(source,state.intakes,st.intake?null:item.med.dose)}):null,
     item.med.note&&item.med.dose!=null?h('p',{class:'small',text:item.med.note}):null,
     h('div', { class: 'state', text: stateText })));
 }
@@ -98,7 +101,7 @@ async function onTapRegular(item, date, revision) {
         title: 'この薬は記録済みです',
         lines: [
           { text: item.med.name, strong: true },
-          `${actualTime(check.intake.takenAt)} に記録があります（${SLOT_LABEL[item.slot]}の分）`,
+          `${actualTime(check.intake)} に記録があります（${SLOT_LABEL[item.slot]}の分）`,
           '同じ時間帯に重ねて記録できません。',
         ],
         buttons: [
@@ -109,16 +112,14 @@ async function onTapRegular(item, date, revision) {
       if (answer === 'undo') await undoIntake(check.intake, item.med.name,revision);
       return;
     }
-    await save(data=>addIntake(data,{id:item.med.id,date,slot:item.slot,fromToday:true}));
-    toast(`記録しました：${item.med.name}`);
-    await refresh();
+    await recordIntake({id:item.med.id,date,slot:item.slot,fromToday:true,at:new Date()},revision);
   } catch(e){await message(e);await refresh();} finally {
     busy = false;
   }
 }
 
 export async function undoIntake(intake, name, revision=state.revision) {
-  const ok = await confirmBox('記録を取り消しますか？', [name, `${intake.date} 分（${actualTime(intake.takenAt)}）の記録を消します。`], '取り消す', 'danger primary');
+  const ok = await confirmBox('記録を取り消しますか？', [name, `${intake.date} 分（${actualTime(intake)}）の記録を消します。`], '取り消す', 'danger primary');
   if (!ok) return false;
   try{await save(data=>removeIntake(data,intake),revision);}catch(e){await message(e);return false;}
   toast('取り消しました');
@@ -139,7 +140,7 @@ function prnCard(med, date) {
     h('div', { class: 'info' },
       h('div', { class: 'name', text: med.name }),
       h('div', { class: 'dose', text: formatDose(med) + (limits ? `（${limits}）` : '') }),
-      h('div', { class: 'state', text: todays.length ? `今日 ${todays.length}回：${todays.map((i) => actualTime(i.takenAt)).join('、')}` : '今日はまだ記録がありません' }),
+      h('div', { class: 'state', text: todays.length ? `今日 ${todays.length}回：${todays.map((i) => actualTime(i)+reviewMark(i)).join('、')}` : '今日はまだ記録がありません' }),
       h('p',{class:'small',text:balance(med,state.intakes)+(med.note?'　'+med.note:'')}),
       h('div', { class: 'prn-actions' },
         h('button', { type: 'button', class: 'primary', text: '今飲んだ', onclick: () => onTapPrn(med, date) }))));
@@ -151,26 +152,25 @@ async function onTapPrn(med, date) {
   try {
     const now = new Date();
     if(todayKey(now)!==date)throw Error('日付が変わりました。もう一度ご確認ください。');
-    const check = checkPrn(med, state.intakes, now);
-    if (!check.ok) {
-      const lines = [{ text: med.name, strong: true }];
-      if (check.reason === 'max') {
-        lines.push(`今日はもう ${check.count}回 飲んでいます（1日 ${check.max}回まで）。`);
-      } else if(check.reason==='following'){
-        lines.push('後の記録との間隔を確認してください。');
-      } else {
-        lines.push(`前回の記録 ${actualTime(check.lastAt)}。`, `登録した間隔の経過日時は ${actualTime(check.nextAt)} です。`);
-      }
-      await alertBox({
-        kind: 'warn', mark: '⛔', title: '登録した条件を確認してください', lines,
-        note: 'つらいときは、医師・薬剤師に相談してください。',
-      });
-      return;
-    }
-    await save(data=>addIntake(data,{id:med.id,date,slot:null,fromToday:true}));
-    toast(`記録しました：${med.name}`);
-    await refresh();
+    await recordIntake({id:med.id,date,slot:null,fromToday:true,at:now},state.revision);
   } catch(e){await message(e);await refresh();} finally {
     busy = false;
   }
+}
+
+// 日詳細での追加も同じ警告を通す。確認待ちの間に日付・世代が変われば書き込まない。
+export async function recordIntake(input, revision) {
+  if(revision!==state.revision) throw Error('記録が変わりました。画面を開き直してください。');
+  const {med,time,warnings}=assessIntake({medicines:state.meds,intakes:state.intakes},input);
+  let confirmed=false;
+  if(warnings.length) {
+    confirmed=await alertBox({kind:'warn',title:'すでに服用した記録ですか？',
+      lines:[{text:med.name+'　'+actualTime(time),strong:true},...warnings],
+      note:'飲んだ事実を残すための確認です。服用の判断は医師・薬剤師にご相談ください。',
+      buttons:[{label:'やめる',value:false},{label:'すでに服用したので記録する',value:true,class:'danger'}]});
+    if(!confirmed) return;
+  }
+  await save(data=>addIntake(data,{...input,confirmed}),revision);
+  toast('記録しました：'+med.name);
+  await refresh();
 }

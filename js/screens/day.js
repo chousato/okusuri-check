@@ -1,8 +1,7 @@
-import { add,h,confirmBox,toast,formatDateJa,actualTime,formatDose,message } from '../ui.js';
-import { state,save,refresh,go } from '../app.js';
+import { add,h,confirmBox,formatDateJa,actualTime,formatDose,message,reviewMark } from '../ui.js';
+import { state,go } from '../app.js';
 import { SLOT_LABEL, dayItems, itemStatus, todayKey, prnMeds, addDays } from '../rules.js';
-import { addIntake } from '../records.js';
-import { undoIntake } from './today.js';
+import { undoIntake,recordIntake } from './today.js';
 
 export function renderDay(main,{date}){
   const now=new Date(),today=todayKey(now);
@@ -25,13 +24,13 @@ export function renderDay(main,{date}){
       h('div',{class:'name',text:med.name}),h('div',{class:'small',text:formatDose(med)}),
       med.note&&med.dose!=null?h('p',{class:'small',text:med.note}):null,
       h('span',{class:i?'st-taken':status.state==='missed'?'st-missed':'',
-        text:i?'✓ 記録済み '+actualTime(i.takenAt):future?'これから':status.state==='missed'?'！ 未記録':'まだ'})),
+        text:i?'✓ 記録済み '+actualTime(i)+reviewMark(i):future?'これから':status.state==='missed'?'！ 未記録':'まだ'})),
       future?null:i?undo(i,med.name):recordButton(med,date,slot)));
   }
   if(prn.length||available.length)add(main,h('h2',{text:'頓服薬'}));
   for(const i of prn){
     const name=i.name||state.meds.find(m=>m.id===i.medicineId)?.name||'旧記録';
-    add(main,h('div',{class:'detail-row'},h('span',{text:name+'　'+actualTime(i.takenAt)}),undo(i,name)));
+    add(main,h('div',{class:'detail-row'},h('span',{text:name+'　'+actualTime(i)+reviewMark(i)}),undo(i,name)));
   }
   if(!future)for(const m of available)add(main,h('div',{class:'card'},h('p',{text:m.name}),recordButton(m,date,null)));
 }
@@ -47,9 +46,10 @@ function recordButton(m,date,slot) {
       if(!stamp&&!slot)throw Error('頓服は服用した時刻を入れてください。');
       const day=stamp&&Number(stamp.slice(0,2))<3?addDays(date,1):date;
       const at=stamp?new Date(day+'T'+stamp):null;
+      if(at && (at.getHours()!==Number(stamp.slice(0,2)) || at.getMinutes()!==Number(stamp.slice(3,5))))
+        throw Error('この端末の時間帯では存在しない時刻です。日時を確認してください。');
       if(!await confirmBox('記録を追加しますか？',[m.name+'　'+(SLOT_LABEL[slot]||'頓服'),formatDateJa(date,true)+'の分',actualTime(at)],'追加する'))return;
-      await save(data=>addIntake(data,{id:m.id,date,slot,at}),rev);
-      toast('記録しました');await refresh();
+      await recordIntake({id:m.id,date,slot,at},rev);
     }catch(e){await message(e);}finally{button.disabled=false;}
   }});
   return h('div',{class:'correction'},h('label',{},slot?'服用時刻（空欄なら時刻不明）':'服用時刻（必須）',time),
