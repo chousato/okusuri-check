@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; img-src 'self' data: blob:; connect-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <title>お薬チェック 2.0.2</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="お薬チェック 2">
+  <meta name="theme-color" content="#1e6e50">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="filewarn" class="notice red" role="status" hidden></aside>
+  <aside id="sync" class="notice red" hidden>別の画面で記録が変わりました。入力内容を確認してください。<button>入力を破棄して最新の記録へ</button></aside>
+  <main id="main" aria-live="polite"></main>
+
+  <nav id="tabs" aria-label="画面の切り替え">
+    <button type="button" data-tab="today"><span class="tab-icon" aria-hidden="true">💊</span>今日</button>
+    <button type="button" data-tab="calendar"><span class="tab-icon" aria-hidden="true">📅</span>カレンダー</button>
+    <button type="button" data-tab="meds"><span class="tab-icon" aria-hidden="true">📋</span>お薬</button>
+    <button type="button" data-tab="settings"><span class="tab-icon" aria-hidden="true">⚙️</span>設定</button>
+  </nav>
+
+  <div id="overlay" hidden></div>
+  <div id="toast" role="status" hidden></div>
+
+  <noscript>このアプリを使うには JavaScript を有効にしてください。</noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

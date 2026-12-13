@@ -1,0 +1,267 @@
+/* お薬チェック：高齢者向けに特大文字・大きいボタンで固定（要件 N-01） */
+:root {
+  --green: #1e6e50;
+  --green-bg: #e3f4ea;
+  --red: #b3261e;
+  --red-bg: #fde8e6;
+  --gray: #555;
+  --line: #bbb;
+  --bg: #ffffff;
+  --text: #111;
+  --tab-h: 88px;
+}
+
+* { box-sizing: border-box; }
+
+html { font-size: 22px; -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  line-height: 1.5;
+}
+
+main {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 16px 16px calc(var(--tab-h) + 32px + env(safe-area-inset-bottom));
+}
+
+h1 { font-size: 1.6rem; margin: 8px 0 16px; }
+h2 { font-size: 1.35rem; margin: 24px 0 12px; }
+h3 { font-size: 1.15rem; margin: 16px 0 8px; }
+p { margin: 8px 0; }
+.muted { color: var(--gray); }
+.small { font-size: 0.85rem; }
+
+/* ---- ボタン ---- */
+button, .btn {
+  font: inherit;
+  font-size: 1.05rem;
+  min-height: 64px;
+  padding: 10px 18px;
+  border-radius: 14px;
+  border: 2px solid var(--green);
+  background: #fff;
+  color: var(--green);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button:active { transform: scale(0.98); }
+button:disabled { opacity: 0.4; cursor: default; }
+button.primary { background: var(--green); color: #fff; }
+button.danger { border-color: var(--red); color: var(--red); }
+button.danger.primary { background: var(--red); color: #fff; }
+button.wide { width: 100%; display: block; margin: 12px 0; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 4px solid #f2a900; outline-offset: 2px; }
+
+.btn-row { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+.btn-row > button { flex: 1 1 200px; }
+
+/* ---- 下のタブ ---- */
+#tabs {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  display: flex;
+  background: #fff;
+  border-top: 2px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom);
+  z-index: 10;
+}
+#tabs button {
+  flex: 1;
+  height: var(--tab-h);
+  border: none;
+  border-radius: 0;
+  font-size: 0.8rem;
+  white-space: nowrap;
+  padding: 4px 2px;
+  color: var(--gray);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px;
+}
+#tabs button.active { color: var(--green); background: var(--green-bg); font-weight: bold; }
+.tab-icon { font-size: 1.5rem; line-height: 1; }
+
+/* ---- 今日の画面 ---- */
+.date-title { font-size: 1.5rem; font-weight: bold; margin: 4px 0 0; }
+.slot { border: 2px solid var(--line); border-radius: 16px; margin: 18px 0; overflow: hidden; }
+.slot.current { border-color: var(--green); border-width: 3px; }
+.slot-head {
+  display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap;
+  padding: 10px 14px; background: #f3f3f3; font-size: 1.3rem; font-weight: bold;
+}
+.slot.current .slot-head { background: var(--green-bg); }
+.slot-head .deadline { font-size: 0.9rem; font-weight: normal; color: var(--gray); }
+.slot-body { padding: 8px; }
+
+.med-card {
+  display: flex; align-items: center; gap: 14px;
+  width: 100%; text-align: left;
+  margin: 8px 0; padding: 12px;
+  border: 2px solid var(--line); border-radius: 14px;
+  background: #fff; color: var(--text);
+  min-height: 96px;
+}
+.med-card .photo, .photo-ph {
+  width: 76px; height: 76px; flex: 0 0 76px;
+  border-radius: 10px; object-fit: cover; background: #eee;
+  display: flex; align-items: center; justify-content: center; font-size: 2rem;
+}
+.med-card .info { flex: 1; min-width: 0; }
+.med-card .name { font-size: 1.15rem; font-weight: bold; word-break: break-all; }
+.med-card .dose { font-size: 1rem; }
+.med-card .state { font-size: 1rem; font-weight: bold; margin-top: 4px; }
+
+.med-card.taken { background: var(--green-bg); border-color: var(--green); }
+.med-card.taken .state { color: var(--green); }
+.med-card.missed { background: var(--red-bg); border-color: var(--red); }
+.med-card.missed .state { color: var(--red); }
+.med-card.pending .state { color: var(--gray); }
+
+.prn-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+/* ---- 警告・確認の画面（画面いっぱい） ---- */
+#overlay {
+  position: fixed; inset: 0; z-index: 100;
+  background: rgba(0,0,0,0.55);
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px;
+}
+#overlay[hidden] { display: none; }
+.dialog {
+  background: #fff; border-radius: 20px;
+  width: 100%; max-width: 640px; max-height: 100%; overflow: auto;
+  padding: 24px;
+  border: 6px solid var(--green);
+}
+.dialog.warn { border-color: var(--red); }
+.dialog .dlg-title { font-size: 1.7rem; font-weight: bold; margin: 0 0 12px; }
+.dialog.warn .dlg-title { color: var(--red); }
+.dialog .dlg-mark { font-size: 3rem; line-height: 1; }
+.dialog .dlg-line { font-size: 1.3rem; margin: 8px 0; word-break: break-all; }
+.dialog .dlg-line.strong { font-weight: bold; }
+.dialog .dlg-note { font-size: 1.05rem; margin-top: 16px; padding: 12px; background: #fff7d6; border-radius: 10px; }
+
+/* ---- お知らせ ---- */
+#toast {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--tab-h) + 20px + env(safe-area-inset-bottom));
+  background: #222; color: #fff; padding: 14px 24px; border-radius: 30px;
+  font-size: 1.1rem; z-index: 50; max-width: 90%;
+}
+#toast[hidden] { display: none; }
+
+/* ---- 入力 ---- */
+.field { display: block; margin: 16px 0; }
+.field .lbl { display: block; font-weight: bold; margin: 0 0 6px; }
+input[type=text], input[type=number], input[type=date], select, textarea {
+  font: inherit; font-size: 1.1rem;
+  width: 100%; min-height: 60px; padding: 8px 12px;
+  border: 2px solid var(--line); border-radius: 12px; background: #fff;
+}
+textarea { min-height: 100px; }
+.choice-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.choice {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 64px; padding: 8px 16px;
+  border: 2px solid var(--line); border-radius: 14px; font-size: 1.1rem; cursor: pointer;
+  flex: 1 1 140px;
+}
+.choice input { width: 32px; height: 32px; accent-color: var(--green); }
+.choice:has(input:checked) { border-color: var(--green); background: var(--green-bg); font-weight: bold; }
+.inline { display: flex; gap: 10px; align-items: center; }
+.inline > * { flex: 1; }
+.error-text { color: var(--red); font-weight: bold; }
+.photo-preview { width: 160px; height: 160px; object-fit: cover; border-radius: 12px; display: block; margin: 8px 0; }
+
+.card { border: 2px solid var(--line); border-radius: 16px; padding: 14px; margin: 16px 0; }
+.card.off { opacity: 0.55; }
+.notice { background: #fff7d6; border-radius: 12px; padding: 12px 14px; margin: 12px 0; }
+.notice.red { background: var(--red-bg); }
+
+/* ---- カレンダー ---- */
+.cal-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cal-nav .cal-title { font-size: 1.2rem; font-weight: bold; text-align: center; flex: 1; white-space: nowrap; }
+.cal-nav button { min-width: 76px; padding: 8px 10px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 12px; }
+.cal-grid .wd { text-align: center; font-size: 0.85rem; font-weight: bold; padding: 4px 0; }
+.cal-grid .wd.sun, .cal-day.sun .num { color: var(--red); }
+.cal-grid .wd.sat, .cal-day.sat .num { color: #1d4ed8; }
+.cal-day {
+  min-height: 76px; padding: 4px 2px; border-radius: 10px; border: 2px solid var(--line);
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+  font-size: 1rem; color: var(--text); background: #fff;
+}
+.cal-day .mark { font-size: 1.4rem; line-height: 1.2; font-weight: bold; }
+.cal-day.all { background: var(--green-bg); }
+.cal-day.all .mark { color: var(--green); }
+.cal-day.missed { background: var(--red-bg); }
+.cal-day.missed .mark { color: var(--red); }
+.cal-day.today { border-color: #f2a900; border-width: 4px; }
+.cal-day.blank { visibility: hidden; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 12px 0; font-size: 0.95rem; }
+
+.week-table { width: 100%; border-collapse: collapse; margin-top: 12px; table-layout: fixed; }
+.week-table th, .week-table td { border: 2px solid var(--line); text-align: center; padding: 0; }
+.week-table th { font-size: 0.9rem; padding: 6px 2px; background: #f3f3f3; }
+.week-table td button {
+  width: 100%; min-height: 64px; border: none; border-radius: 0; background: transparent;
+  font-size: 1.3rem; font-weight: bold; color: var(--text); padding: 4px;
+}
+.week-table td.all { background: var(--green-bg); color: var(--green); }
+.week-table td.all button { color: var(--green); }
+.week-table td.missed { background: var(--red-bg); }
+.week-table td.missed button { color: var(--red); }
+.week-table td.today-row, .week-table th.today-row { outline: 3px solid #f2a900; outline-offset: -3px; }
+.week-table .day-cell button { font-size: 0.95rem; font-weight: bold; }
+
+.toggle { display: flex; margin: 8px 0; }
+.toggle button { flex: 1; border-radius: 0; }
+.toggle button:first-child { border-radius: 14px 0 0 14px; }
+.toggle button:last-child { border-radius: 0 14px 14px 0; }
+.toggle button.on { background: var(--green); color: #fff; }
+
+/* ---- 日の詳細 ---- */
+.detail-row {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  border-bottom: 2px solid #eee; padding: 10px 0;
+}
+.detail-row .info { flex: 1 1 220px; }
+.detail-row .st-taken { color: var(--green); font-weight: bold; }
+.detail-row .st-missed { color: var(--red); font-weight: bold; }
+
+.choice-row.kinds .choice { flex-basis: 100%; }
+/* 修正版。長い薬名と7列の日付も狭い画面に収める。 */
+[hidden] { display: none !important; }
+main, .dialog, button, .med-card .info, .field, .inline > * { overflow-wrap: anywhere; min-width: 0; }
+.start-picker { padding: 4px 14px 16px; border: 2px solid var(--green); border-radius: 14px; }
+.start-picker .choice { flex: 1 1 110px; padding: 5px; }
+.summary { background: var(--green-bg); padding: 8px 14px; border-radius: 14px; margin: 14px 0; }
+.summary h2 { margin-top: 4px; }
+.summary p { border-top: 1px solid var(--line); padding-top: 8px; }
+summary { padding: 16px 0; font-weight: bold; color: var(--green); cursor: pointer; }
+.notice.red, .st-missed {color: var(--red);}
+.correction { width: 100%; }
+.correction button { width: 100%; }
+.correction input { width:100%; min-height:56px; font:inherit; }
+.cal-grid { grid-template-columns: repeat(7, minmax(0,1fr)); }
+.cal-grid small { font-size:.7rem; }
+.cal-nav .cal-title { white-space: normal; }
+.week-table td button { overflow-wrap:anywhere; padding:1px; }
+.week-table th:first-child { width:24%; }
+@media (max-width:420px) {
+  main { padding-left:9px; padding-right:9px; }
+  .cal-nav { display:grid; grid-template-columns:1fr 1fr; }
+  .cal-title { grid-row:1;grid-column:1 / 3; }
+  .cal-day {padding:4px 0;}
+  .cal-day .mark {font-size:1.1rem;}
+  .med-card {gap:9px;padding:9px;}
+  .med-card .photo, .photo-ph {width:56px;height:56px;flex-basis:56px;}
+  .inline {display:block;}
+  .dialog {padding:14px;}
+}
+.start-quick > button { flex: 1 1 0; min-height:50px; padding:4px; }
+.day-cell button {word-break:normal;}
+#sync, #filewarn {margin:8px;}

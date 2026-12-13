@@ -1,0 +1,171 @@
+import {state,save,go} from '../app.js';
+import {add,h,confirmBox,message,toast,period,balance} from '../ui.js';
+import {SLOTS,SLOT_LABEL,todayKey,dateKey} from '../rules.js';
+import {units,SCALE,makePlan,revise,validDate} from '../plan.js';
+import {resizePhoto} from '../photo.js';
+import {registerBatch} from '../records.js';
+
+const field=(label,control)=>h('label',{class:'field'},h('span',{class:'lbl',text:label}),control);
+const input=(type,value,attrs={})=>h('input',{type,value:value??'',...attrs});
+const num=(v,integer=false)=>input('number',v,{step:integer?'1':'any',min:integer?'1':'0',inputmode:integer?'numeric':'decimal'});
+function readNumber(el,integer=false) {
+  if(el.validity.badInput) throw Error('数値の入力を確認してください。');
+  if(!el.value) return null;
+  if(integer) {
+    const n=Number(el.value);
+    if(!Number.isSafeInteger(n)||n<=0||n>3660) throw Error('日数・回数は1〜3660の整数で入力してください。');
+    return n;
+  }
+  return units(el.value)/SCALE;
+}
+
+export function startPicker(date=todayKey(new Date()),slot='') {
+  const day=input('date',date);
+  const buttons=SLOTS.map(s=>input('radio',s,{name:'start-'+seq,checked:s===slot}));
+  seq++;
+  const setDate=n=>{const t=new Date(todayKey(new Date())+'T12:00:00');t.setDate(t.getDate()+n);day.value=dateKey(t);day.dispatchEvent(new Event('input',{bubbles:true}));};
+  const el=h('div',{class:'start-picker'},field('開始日',day),
+    h('div',{class:'btn-row start-quick'},h('button',{text:'今日',onclick:()=>setDate(0)}),h('button',{text:'明日',onclick:()=>setDate(1)})),
+    h('div',{class:'choice-row'},buttons.map((b,i)=>h('label',{class:'choice'},b,SLOT_LABEL[SLOTS[i]]))));
+  return {el, read:()=>({date:day.value,slot:buttons.find(b=>b.checked)?.value||''})};
+}
+
+let seq=0;
+export function medForm(initial={},common=null) {
+  const id=++seq;
+  const name=input('text',initial.name,{autocomplete:'off',maxlength:160});
+  const kind=h('select',{},['regular','prn'].map(k=>h('option',{value:k,text:k==='prn'?'必要なときだけ（頓服）':'毎日、決まった時間',selected:k===initial.kind})));
+  const checks=SLOTS.map(s=>input('checkbox',s,{checked:initial.slots?.includes(s)}));
+  const unitOptions=[...new Set(['','錠','カプセル','包','g','mg','mL','滴','枚','個','本','回分',initial.unit].filter(v=>v!=null))];
+  const unit=h('select',{},unitOptions.map(u=>h('option',{text:u||'単位を選択',value:u,selected:u===(initial.unit??'錠')})));
+  const varying=input('checkbox','1',{checked:!!initial.doses});
+  const amounts=SLOTS.map(s=>num(initial.doses?.[s]));
+  const perSlot=h('div',{},amounts.map((a,i)=>field(SLOT_LABEL[SLOTS[i]]+'の量',a)));
+  const dose=num(initial.dose);
+  const doseBox=field('1回の量',dose);
+  const days=num(initial.days,true),total=num(initial.total);
+  const limit=num(initial.maxPerDay,true),interval=num(initial.minIntervalHours);
+  const note=h('textarea',{rows:2,maxlength:3000});
+  note.value=initial.note||'';
+  const own=input('checkbox','1',{checked:initial.individual});
+  const start=startPicker(initial.startDate||todayKey(new Date()),initial.startSlot||'');
+  const reg=h('div',{},h('p',{class:'lbl',text:'飲む時間'}),
+    h('div',{class:'choice-row'},checks.map((b,i)=>h('label',{class:'choice'},b,SLOT_LABEL[SLOTS[i]]))),
+    initial.legacy?h('p',{class:'small notice',text:'旧版から移した薬です。処方日数か総量を入れると予定の期間を計算します。空欄のままなら「期間未確認」のまま保存します。'}):null,
+    field('処方日数（日）',days),h('label',{class:'choice'},varying,'時間帯ごとに量が違う'),perSlot);
+  const prn=h('div',{},field('1日の上限回数（任意）',limit),field('間隔（時間・任意）',interval),
+    h('p',{class:'small',text:'未設定の条件は確認できません。処方された総回数と1日の上限は別です。'}));
+  const preview=h('p',{class:'notice plan-preview'});
+  let photo=initial.photo||null,pending=false;
+  const photoBox=h('div');
+  const file=input('file','',{accept:'image/jpeg,image/png',capture:'environment',hidden:true});
+  function draw(){
+    photoBox.replaceChildren();
+    add(photoBox,photo?h('img',{class:'photo-preview',src:photo,alt:'薬の写真'}):null,
+      h('button',{type:'button',text:pending?'写真を処理中…':'写真を撮る',disabled:pending,onclick:()=>file.click()}),
+      photo?h('button',{type:'button',text:'写真を消す',disabled:pending,onclick:()=>{photo=null;draw();}}):null);
+  }
+  file.onchange=async()=>{
+    const f=file.files?.[0];if(!f)return;
+    pending=true;draw();
+    try{photo=await resizePhoto(f);}catch(e){await message(e);}
+    finally{pending=false;file.value='';draw();update();}
+  };
+  draw();
+  const el=h('div',{class:'med-form'},
+    field('薬の名前',name),field('飲み方',kind),reg,prn,
+    h('div',{class:'inline'},doseBox,field('単位',unit)),field('処方された総量（日数から自動計算可）',total),
+    common?h('label',{class:'choice'},own,'この薬だけ開始を変更'):null,start.el,
+    field('メモ・用法の補足',note),photoBox,file,preview);
+  function value(){
+    const regular=kind.value==='regular';
+    // 旧版から移した薬は、日数と総量が空欄なら「期間未確認」のまま名前・量・写真などを直せる
+    const legacy=!!initial.legacy&&!days.value&&!total.value&&!(regular&&varying.checked);
+    const base=common?.read()||start.read();
+    const individual=!!common && own.checked;
+    const first=individual?start.read():base;
+    if(pending)throw Error('写真の処理を待ってください。');
+    if(!name.value.trim())throw Error('薬の名前を入れてください。');
+    if(!validDate(base.date)||!validDate(first.date))throw Error('開始日を確認してください。');
+    if(regular&&!first.slot&&!legacy)throw Error('開始時間帯を選択してください。');
+    if(!unit.value)throw Error('単位を選んでください。');
+    const slots=regular?checks.filter(c=>c.checked).map(c=>c.value):[];
+    if(regular&&!slots.length)throw Error('飲む時間を選んでください。');
+    const custom=regular&&varying.checked;
+    const doses=custom?Object.fromEntries(slots.map(s=>[s,readNumber(amounts[SLOTS.indexOf(s)])])):null;
+    const amount=custom?doses[slots[0]]:readNumber(dose);
+    if((!amount&&!legacy) || amount>=1000000 || (doses&&Object.values(doses).some(v=>!v)))throw Error('各回の量を確認してください。');
+    const v={name:name.value.trim(),kind:kind.value,slots,dose:amount,unit:unit.value,days:regular?readNumber(days,true):null,
+      total:readNumber(total),maxPerDay:regular?null:readNumber(limit,true),minIntervalHours:regular?null:readNumber(interval),
+      source:initial.source||'manual',startDate:first.date,startSlot:first.slot||'morning',individual,
+      commonDate:base.date,commonSlot:base.slot||'morning',note:note.value.trim(),photo};
+    for(const key of ['pharmacy','dispensedDate','rpNo','quantity','quantityUnit','batchId']) if(initial[key]!=null)v[key]=initial[key];
+    if(doses)v.doses=doses;
+    if(doses && Object.values(doses).some(n=>n>=1000000))throw Error('各回の量を確認してください。');
+    if(legacy)Object.assign(v,{legacy:true,days:null,total:null});
+    else if(regular)v.total=makePlan(v).total;
+    else if(v.total!=null && units(v.total)%units(amount))throw Error('頓服の総量と1回量が合いません。');
+    return v;
+  }
+  function update(){
+    const regular=kind.value==='regular';
+    reg.hidden=!regular;prn.hidden=regular;
+    doseBox.hidden=regular&&varying.checked;
+    perSlot.hidden=!varying.checked;
+    amounts.forEach((a,i)=>a.parentElement.hidden=!checks[i].checked);
+    start.el.hidden=!!common&&!own.checked;
+    start.el.querySelector('.choice-row').hidden=!regular;
+    try{preview.textContent=period(value());preview.classList.remove('red');}
+    catch(e){preview.textContent=e.message;preview.classList.add('red');}
+  }
+  el.addEventListener('input',update);
+  el.addEventListener('change',update);update();
+  return {el,read:value,update,id};
+}
+
+export async function confirmDuplicates(values) {
+  const norm=s=>s.normalize('NFKC').replace(/\s/g,'').toLowerCase();
+  const duplicates=[];
+  const prior=state.meds.filter(m=>!m.stopDate);
+  for (const m of values) {
+    const matches=prior.filter(p=>norm(p.name)===norm(m.name));
+    for (const p of matches) duplicates.push(m.name+'　'+period(p)+'　'+balance(p,state.intakes)+' ／ 今回 '+period(m));
+    prior.push(m);
+  }
+  return !duplicates.length || confirmBox('同じ名前の薬があります',[
+    ...duplicates,'重複期間や残薬を確認してください。別の処方として追加しますか？'
+  ],'別の処方として追加','danger');
+}
+
+export function renderMedEdit(main,{id}={}) {
+  const old=state.meds.find(m=>m.id===id);
+  const revision=state.revision;
+  const today=todayKey(new Date());
+  const form=medForm(old||{});
+  const submit=h('button',{class:'wide primary',text:old?'変更内容を保存':'登録する',onclick:async()=>{
+    if(submit.disabled)return;
+    submit.disabled=true;
+    try{
+      const value=form.read();
+      if(!old && !await confirmDuplicates([value]))return;
+      if(old&&!await confirmBox('今日からの予定を変更しますか？',[value.name,period(value),'昨日までの予定と記録済みの実績は保持します。'],'変更する'))return;
+      await save(data=>{
+        if(todayKey(new Date())!==today)throw Error('日付が変わりました。開き直してください。');
+        if(old) data.medicines=data.medicines.map(m=>m.id===id?revise(m,value,today):m);
+        else registerBatch(data,[value]);
+      },revision);
+      toast('保存しました');await go('meds');
+    }catch(e){await message(e);}finally{submit.disabled=false;}
+  }});
+  add(main,h('h1',{text:old?'お薬の内容を直す':'手で入力して登録'}),form.el,submit,
+    old?h('button',{class:'wide danger',text:'この薬を中止する',onclick:async()=>{
+      if(!await confirmBox('今日からの予定を中止しますか？',[old.name,'これまでの実績は残ります。'],'中止する','danger'))return;
+      try{
+        await save(data=>{
+          if(today!==todayKey(new Date()))throw Error('日付が変わりました。');
+          data.medicines=data.medicines.map(m=>m.id===id?revise(m,{...m,stopDate:today},today):m);
+        },revision);
+        await go('meds');
+      }catch(e){await message(e);}
+    }}):null,h('button',{class:'wide',text:'保存せず戻る',onclick:()=>go('meds')}));
+}
