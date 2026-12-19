@@ -43,7 +43,7 @@ export function renderSettings(main) {
 
   add(main, 
     h('h1',{text:'設定'}),
-    h('p',{class:'small',text:'お薬チェック　修正版 v2.0.5'}),
+    h('p',{class:'small',text:'お薬チェック　修正版 v2.1.0'}),
     h('p',{class:'notice',text:state.offline?'圏外での利用準備ができています。':'圏外の準備を確認できません。通信できる場所で開き直してください。'}),
     state.persistent?null:h('p',{class:'notice',text:'記録の長期保存が保証されていません。控えを保存してください。'}),
 
