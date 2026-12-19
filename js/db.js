@@ -79,7 +79,7 @@ async function transaction(mode, run) {
 
 export function exportAll() {
   return transaction('readonly', (_, data, revision) => ({
-    app: 'okusuri-check', format: 2, ...data, revision, exportedAt: new Date().toISOString(),
+    app: 'okusuri-check', format: 3, ...data, revision, exportedAt: new Date().toISOString(),
   }));
 }
 
@@ -166,7 +166,7 @@ export function mutate(expectedRevision, callback, options) {
       throw new Error('保存中は非同期処理を実行できません。');
     }
     validateSettings(data.settings);
-    const updated={app:'okusuri-check',format:2,...data,revision:revision+1,exportedAt:new Date().toISOString()};
+    const updated={app:'okusuri-check',format:3,...data,revision:revision+1,exportedAt:new Date().toISOString()};
     const size=checkSize(updated);
     if(options)options.bytes=size;
     if(options)options.updated=updated;
@@ -185,7 +185,7 @@ export async function importAll(input, expectedRevision, options) {
   return transaction('readwrite', (tx, data, revision, guard) => {
     checkRevision(revision, expectedRevision);
     remember(tx,data,revision,options);
-    if(options)options.updated={app:'okusuri-check',format:2,medicines:ready.medicines,intakes:ready.intakes,settings:ready.settings,revision:revision+1,exportedAt:new Date().toISOString()};
+    if(options)options.updated={app:'okusuri-check',format:3,medicines:ready.medicines,intakes:ready.intakes,settings:ready.settings,revision:revision+1,exportedAt:new Date().toISOString()};
     for (const name of STORES) tx.objectStore(name).clear();
     for (const name of ['medicines', 'intakes']) {
       const store = tx.objectStore(name);

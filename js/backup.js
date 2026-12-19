@@ -288,7 +288,8 @@ export function reviewIssues(data) {
 // 戻り値は入力から独立したコピー。検査後の変更が確定処理へ割り込まないようにする。
 export async function prepareBackup(input) {
   check(object(input) && input.app === 'okusuri-check', '控え', 'このアプリの控えではありません。');
-  check(input.format === 1 || input.format === 2, '控え', '対応していない形式です。');
+  // 形式 1：旧版 ／ 2：v2.0 ／ 3：v2.1（飲む間隔・食事との関係を追加）。読み込んだ控えは形式 3 として扱う。
+  check([1, 2, 3].includes(input.format), '控え', '対応していない形式です。');
   // structuredClone は iOS 15.3 以前にないため、JSON で複製する（控えはもともと JSON のみ）。
   const data = JSON.parse(JSON.stringify(input));
   const old = data.format === 1;
@@ -332,5 +333,5 @@ export async function prepareBackup(input) {
   }
   // IndexedDBの主キー順に合わせ、復元取引内の再読込で全件照合する。
   for (const rows of [data.medicines, data.intakes]) rows.sort((a, b) => a.id - b.id);
-  return { ...data, format: 2, revision: old ? 0 : data.revision };
+  return { ...data, format: 3, revision: old ? 0 : data.revision };
 }

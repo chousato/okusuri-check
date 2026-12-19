@@ -8,7 +8,7 @@ import { regular, jahisText } from './helpers.js';
 
 const at = (s) => new Date(s + '+09:00');
 const backup = (medicines) => ({
-  app: 'okusuri-check', format: 2, revision: 1, exportedAt: '2027-01-04T00:00:00.000Z',
+  app: 'okusuri-check', format: 3, revision: 1, exportedAt: '2027-01-04T00:00:00.000Z',
   medicines, intakes: [], settings: {},
 });
 

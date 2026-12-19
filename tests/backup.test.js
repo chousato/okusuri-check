@@ -9,15 +9,22 @@ const backup = (over = {}) => ({
   medicines: [regular()], intakes: [], settings: {}, ...over,
 });
 
-test('正しい控えは読める', async () => {
-  const data = await prepareBackup(backup());
+test('正しい控えは読める（形式 3 として扱う）', async () => {
+  const data = await prepareBackup(backup({ format: 3 }));
   assert.equal(data.medicines.length, 1);
-  assert.equal(data.format, 2);
+  assert.equal(data.format, 3);
+});
+
+test('形式 2（v2.0）の控えも読める', async () => {
+  const data = await prepareBackup(backup({ format: 2 }));
+  assert.equal(data.medicines.length, 1);
+  assert.equal(data.format, 3);
 });
 
 test('別のアプリの控えや未知の形式は拒否', async () => {
   await assert.rejects(prepareBackup(backup({ app: 'other' })));
   await assert.rejects(prepareBackup(backup({ format: 9 })));
+  await assert.rejects(prepareBackup(backup({ format: 4 })));
 });
 
 test('処方期間外の記録は要確認になる', async () => {
