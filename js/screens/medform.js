@@ -1,7 +1,7 @@
 import {state,save,go} from '../app.js';
 import {add,h,confirmBox,message,toast,period,balance,alertBox,formBox,stopText,formatDateJa} from '../ui.js';
 import {SLOTS,SLOT_LABEL,todayKey,dateKey,stoppedBy} from '../rules.js';
-import {units,SCALE,makePlan,revise,validDate,inventory,stockNotice} from '../plan.js';
+import {units,SCALE,makePlan,revise,validDate,inventory,stockNotice,MEAL_SLOTS,TIMINGS,TIMING_LABEL} from '../plan.js';
 import {resizePhoto} from '../photo.js';
 import {registerBatch,removeMedicine,stopMedicine,cancelStop} from '../records.js';
 
@@ -49,8 +49,20 @@ export function medForm(initial={},common=null) {
   note.value=initial.note||'';
   const own=input('checkbox','1',{checked:initial.individual});
   const start=startPicker(initial.startDate||todayKey(new Date()),initial.startSlot||'');
+  // 食事との関係。朝・昼・晩にだけ付ける（寝る前には付けない）。
+  const mealOptions=selected=>['',...['before','justBefore','after','justAfter','between']].map(t=>
+    h('option',{value:t,text:t?TIMING_LABEL[t]:'指定なし',selected:t===(selected||'')}));
+  const firstTimings=MEAL_SLOTS.filter(s=>initial.slots?.includes(s)).map(s=>initial.timings?.[s]||'');
+  const uniform=new Set(firstTimings).size<=1;
+  const mealAll=h('select',{},mealOptions(uniform?firstTimings[0]:''));
+  const mealEach=input('checkbox','1',{checked:!uniform});
+  const mealSelects=MEAL_SLOTS.map(s=>h('select',{},mealOptions(initial.timings?.[s])));
+  const mealPerSlot=h('div',{},mealSelects.map((sel,i)=>field(SLOT_LABEL[MEAL_SLOTS[i]]+'の食事との関係',sel)));
+  const mealAllBox=field('食事との関係',mealAll);
+  const meal=h('div',{class:'meal-timing'},mealAllBox,
+    h('label',{class:'choice'},mealEach,'時間帯ごとに変える'),mealPerSlot);
   const reg=h('div',{},h('p',{class:'lbl',text:'飲む時間'}),
-    h('div',{class:'choice-row'},checks.map((b,i)=>h('label',{class:'choice'},b,SLOT_LABEL[SLOTS[i]]))),
+    h('div',{class:'choice-row'},checks.map((b,i)=>h('label',{class:'choice'},b,SLOT_LABEL[SLOTS[i]]))),meal,
     initial.legacy?h('p',{class:'small notice',text:'旧版から移した薬です。処方日数か総量を入れると予定の期間を計算します。空欄のままなら「期間未確認」のまま保存します。'}):null,
     field('処方日数（日）',days),h('label',{class:'choice'},varying,'時間帯ごとに量が違う'),perSlot);
   const prn=h('div',{},field('1日の上限回数（任意）',limit),field('間隔（時間・任意）',interval),
@@ -101,6 +113,15 @@ export function medForm(initial={},common=null) {
       commonDate:base.date,commonSlot:base.slot||'morning',note:note.value.trim(),photo};
     for(const key of ['pharmacy','dispensedDate','rpNo','quantity','quantityUnit','batchId']) if(initial[key]!=null)v[key]=initial[key];
     if(doses)v.doses=doses;
+    if(regular){
+      // 「指定なし」だけなら項目自体を持たない。
+      const timings={};
+      for(const [i,s] of MEAL_SLOTS.entries()){
+        const t=mealEach.checked?mealSelects[i].value:mealAll.value;
+        if(slots.includes(s)&&TIMINGS.includes(t))timings[s]=t;
+      }
+      if(Object.keys(timings).length)v.timings=timings;
+    }
     if(doses && Object.values(doses).some(n=>n>=1000000))throw Error('各回の量を確認してください。');
     if(legacy)Object.assign(v,{legacy:true,days:null,total:null});
     else if(regular)v.total=makePlan(v).total;
@@ -113,6 +134,11 @@ export function medForm(initial={},common=null) {
     doseBox.hidden=regular&&varying.checked;
     perSlot.hidden=!varying.checked;
     amounts.forEach((a,i)=>a.parentElement.hidden=!checks[i].checked);
+    const mealChosen=MEAL_SLOTS.filter(s=>checks[SLOTS.indexOf(s)].checked);
+    meal.hidden=!regular||!mealChosen.length;
+    mealAllBox.hidden=mealEach.checked;
+    mealPerSlot.hidden=!mealEach.checked;
+    mealSelects.forEach((sel,i)=>sel.parentElement.hidden=!mealChosen.includes(MEAL_SLOTS[i]));
     start.el.hidden=!!common&&!own.checked;
     start.el.querySelector('.choice-row').hidden=!regular;
     try{preview.textContent=period(value());preview.classList.remove('red');}

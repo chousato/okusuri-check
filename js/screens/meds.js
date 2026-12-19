@@ -6,7 +6,7 @@ import { deleteMedicine } from './medform.js';
 import { balance, period, message } from '../ui.js';
 import { state, save, refresh, go } from '../app.js';
 import { SLOT_LABEL, todayKey, stoppedBy } from '../rules.js';
-import { h, confirmBox, toast, formatDose, photoEl, stopText } from '../ui.js';
+import { h, confirmBox, toast, formatDose, photoEl, stopText, whenText, timingText } from '../ui.js';
 
 let showStopped = false;
 
@@ -49,13 +49,13 @@ export function renderMeds(main) {
 }
 
 function medRow(m, onclick) {
-  const when = m.kind === 'prn' ? '必要なときに飲む（頓服）' : (m.slots || []).map((s) => SLOT_LABEL[s]).join('・');
+  const when = whenText(m);
   const ended=m.kind==='regular'&&!m.legacy&&makePlan(m).last.date<todayKey(new Date());
   return h('button', { type: 'button', class: 'med-card', onclick, 'aria-label': `${m.name}　${when}　直すときは押してください` },
     photoEl(m),
     h('div', { class: 'info' },
       h('div', { class: 'name', text: m.name }),
-      h('div', { class: 'dose', text: m.doses?m.slots.map(s=>SLOT_LABEL[s]+m.doses[s]+m.unit).join('・'):`${when}　${formatDose(m)}` }),
+      h('div', { class: 'dose', text: m.doses?m.slots.map(s=>SLOT_LABEL[s]+(timingText(m,s)?'（'+timingText(m,s)+'）':'')+m.doses[s]+m.unit).join('・'):`${when}　${formatDose(m)}` }),
       h('p',{class:'small',text:period(m)}),
       m.stopDate?h('p',{class:'st-missed',text:stopText(m)+'予定'}):null,
       h('p',{class:'small',text:balance(m,state.intakes)}),

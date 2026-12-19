@@ -1,6 +1,6 @@
 // 判定のきまり（設計書 5章）。画面や保存には触らない「計算だけ」の部品なので、自動テストで確かめる。
 
-import { SLOTS, makePlan, within, versionOn, doseAt, lastOf, intakeVersion } from './plan.js';
+import { SLOTS, makePlan, within, versionOn, doseAt, lastOf, intakeVersion, timingRank } from './plan.js';
 export { SLOTS };
 export const SLOT_LABEL = { morning: '朝', noon: '昼', evening: '晩', bedtime: '寝る前' };
 export const DEFAULT_DEADLINES = { morning: '10:00', noon: '15:00', evening: '21:00', bedtime: '24:00' };
@@ -73,6 +73,11 @@ export function isActiveOn(med, date, source = med) {
   return SLOTS.some((s) => !stoppedAt(source, date, s, med));
 }
 
+// 時間帯の順に並べ、同じ時間帯の中は食前の薬を先にする（同じ順位なら元の並びのまま）。
+function bySlot(a, b) {
+  return SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot) || timingRank(a.med, a.slot) - timingRank(b.med, b.slot);
+}
+
 /** その日に飲む定時薬を「薬×時間帯」の組で返す（時間帯の順） */
 export function scheduledItems(meds, date) {
   const out = [];
@@ -86,7 +91,7 @@ export function scheduledItems(meds, date) {
       }
     }
   }
-  return out.sort((a,b)=>SLOTS.indexOf(a.slot)-SLOTS.indexOf(b.slot));
+  return out.sort(bySlot);
 }
 
 /** その日に使える頓服薬 */
@@ -208,7 +213,7 @@ export function dayItems(meds,intakes,date) {
     if(item) item.med=snapshot;
     else items.push({med:snapshot,slot:rec.slot});
   }
-  return items.sort((a,b)=>SLOTS.indexOf(a.slot)-SLOTS.indexOf(b.slot));
+  return items.sort(bySlot);
 }
 export function dayMark(meds, intakes, date, now, deadlines = DEFAULT_DEADLINES) {
   return summarize(dayItems(meds, intakes, date).map((it) => itemStatus(it, intakes, date, now, deadlines).state));

@@ -1,6 +1,18 @@
 // 薬の用量は 10 万分の 1 単位で扱い、端数を切り捨てない。
 export const SLOTS = ['morning', 'noon', 'evening', 'bedtime'];
 export const SCALE = 100000;
+// 食事との関係（食前・食後など）。寝る前には付けない。値の並びは画面の選択肢の順。
+export const MEAL_SLOTS = ['morning', 'noon', 'evening'];
+export const TIMINGS = ['before', 'justBefore', 'after', 'justAfter', 'between'];
+export const TIMING_LABEL = { before: '食前', justBefore: '食直前', after: '食後', justAfter: '食直後', between: '食間' };
+// 同じ時間帯の中で飲む順（食直前 → 食前 → 指定なし → 食直後 → 食後 → 食間）
+const TIMING_ORDER = ['justBefore', 'before', null, 'justAfter', 'after', 'between'];
+export function timingOf(m, slot) {
+  return TIMINGS.includes(m?.timings?.[slot]) && MEAL_SLOTS.includes(slot) ? m.timings[slot] : null;
+}
+export function timingRank(m, slot) {
+  return TIMING_ORDER.indexOf(timingOf(m, slot));
+}
 export function units(value) {
   const s = String(value);
   if (!/^\d+(?:\.\d{1,5})?$/.test(s)) throw Error('量は小数5桁までの正の数で入力してください。');

@@ -1,5 +1,5 @@
 // 控えは信頼できない入力。DBを開く前に構造、参照、予定、写真を全件検査する。
-import { SLOTS, validDate, units, makePlan, doseAt, intakeVersion, within } from './plan.js';
+import { SLOTS, validDate, units, makePlan, doseAt, intakeVersion, within, MEAL_SLOTS, TIMINGS } from './plan.js';
 import { todayKey, DAY_START_HOUR, SLOT_LABEL, prnGap } from './rules.js';
 
 const object = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -151,6 +151,12 @@ function validateMedicine(m, at) {
   if (m.maxPerDay != null) check(!regular && positiveId(m.maxPerDay), at + ' 1日上限');
   if (m.minIntervalHours != null) check(!regular && positive(m.minIntervalHours)
     && Number.isFinite(m.minIntervalHours * 3600000), at + ' 間隔');
+  // 食事との関係：朝・昼・晩のうち、その薬が飲む時間帯にだけ付けられる（寝る前は不可）。
+  if (m.timings != null) {
+    check(regular && object(m.timings) && Object.keys(m.timings).length > 0
+      && Object.entries(m.timings).every(([k, v]) => MEAL_SLOTS.includes(k) && m.slots.includes(k) && TIMINGS.includes(v)),
+      at + ' 食事との関係');
+  }
   if (m.legacy) {
     // 旧版には量の精度制限がなく、当時の用量・期間の空欄を補えない。
     check(m.dose == null || positive(m.dose), at + ' 1回量');

@@ -1,7 +1,7 @@
 import { add,h,confirmBox,formatDateJa,actualTime,formatDose,message,reviewMark } from '../ui.js';
 import { state,go } from '../app.js';
 import { SLOT_LABEL, dayItems, itemStatus, todayKey, prnMeds, addDays } from '../rules.js';
-import { undoIntake,recordIntake } from './today.js';
+import { undoIntake,recordIntake,timingTag } from './today.js';
 
 export function renderDay(main,{date}){
   const now=new Date(),today=todayKey(now);
@@ -21,7 +21,7 @@ export function renderDay(main,{date}){
     const status=itemStatus(item,state.intakes,date,now,state.deadlines);
     const i=status.intake;
     add(main,h('div',{class:'detail-row'},h('div',{class:'info'},
-      h('div',{class:'name',text:med.name}),h('div',{class:'small',text:formatDose(med)}),
+      h('div',{class:'name'},med.name,timingTag(med,slot)),h('div',{class:'small',text:formatDose(med)}),
       med.note&&med.dose!=null?h('p',{class:'small',text:med.note}):null,
       h('span',{class:i?'st-taken':status.state==='missed'?'st-missed':'',
         text:i?'✓ 記録済み '+actualTime(i)+reviewMark(i):future?'これから':status.state==='missed'?'！ 未記録':'まだ'})),

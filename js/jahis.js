@@ -187,20 +187,34 @@ export function parseUsage(text) {
     if (seen.has(slot)) repeated = true;
     seen.add(slot);
   }
-  const rest = times.replace(/毎食|朝|昼|夕|晩|寝る前|ねる前|就寝前|眠前/g, word => {
-    if (word === '毎食') {
-      add('morning'); add('noon'); add('evening');
-    } else if (word === '朝') add('morning');
-    else if (word === '昼') add('noon');
-    else if (word === '夕' || word === '晩') add('evening');
-    else add('bedtime');
-    return '#';
+  // 食事との関係は時間帯の語の直後の「食前」「食後」などで読む。
+  // 「朝夕食後」のように後ろの時間帯にだけ付いた語は、その前の語のない時間帯にも当てはめる。
+  const timings = {};
+  let waiting = [];
+  const rest = times.replace(/(毎食|朝|昼|夕|晩|寝る前|ねる前|就寝前|眠前)(食?(?:直前|直後|前|後|間))?/g, (_, word, meal = '') => {
+    let slots;
+    if (word === '毎食') slots = ['morning', 'noon', 'evening'];
+    else if (word === '朝') slots = ['morning'];
+    else if (word === '昼') slots = ['noon'];
+    else if (word === '夕' || word === '晩') slots = ['evening'];
+    else slots = ['bedtime'];
+    slots.forEach(add);
+    if (slots[0] === 'bedtime') waiting = [];
+    else if (!meal) waiting.push(...slots);
+    else {
+      const timing = MEAL_WORD[meal.replace(/^食/, '')];
+      for (const s of [...waiting, ...slots]) timings[s] = timing;
+      waiting = [];
+    }
+    return '#' + meal;
   });
   const slots = ['morning', 'noon', 'evening', 'bedtime'].filter(s => seen.has(s));
   const simple = /^(?:毎日|毎)?#(?:食?(?:直前|直後|前|後|間))?(?:(?:と|及び)?#(?:食?(?:直前|直後|前|後|間))?)*(?:に)?(?:服用|内服)?$/.test(rest);
   const certain = slots.length > 0 && !repeated && simple && counts.every(n => n === slots.length);
-  return { slots: simple ? slots : [], timesPerDay: simple && slots.length ? slots.length : stated, certain };
+  return { slots: simple ? slots : [], timesPerDay: simple && slots.length ? slots.length : stated, certain,
+    timings: simple ? timings : {} };
 }
+const MEAL_WORD = { 直前: 'justBefore', 直後: 'justAfter', 前: 'before', 後: 'after', 間: 'between' };
 
 const NON_DAILY = /隔|奇数|偶数|曜日?|週|[月火水木金土日][・、,][月火水木金土日]|休薬|休止|中止|増量|減量|漸|増減|調節|交互|おき|おく|ごと|毎月|日目|日間|日置|日毎|日おき|日から|日まで|日より|日以降|指定日|特定日|\d+月|\d+[/.-]\d+[/.-]\d+|初日|翌日|明日|本日|除く|以外|のみ休|飲まない|不要|なし|抜き|しない|禁止/;
 const AS_NEEDED = /頓服|屯服|必要時|適宜|発熱時|疼痛時|痛む時|症状時|不眠時|眠れない/;
@@ -223,7 +237,7 @@ export function toCandidates(parsed, today) {
         const note = [text, ...notes].filter(Boolean).map(readable).join(' ／ ');
         const raw = normalize(note);
         const reasons = [];
-        let unsupported = false, dose = null, total = null, slots = [];
+        let unsupported = false, dose = null, total = null, slots = [], timings = null;
         const amount = amountUnits(d.amountText);
         if (!d.unit) reasons.push('量の単位を確認してください。');
         if (!amount) reasons.push('量が不明か、扱える範囲を超えています。');
@@ -245,7 +259,10 @@ export function toCandidates(parsed, today) {
           reasons.push(HOLD);
         } else {
           const u = parseUsage(text);
-          if (u.certain) slots = u.slots;
+          if (u.certain) {
+            slots = u.slots;
+            if (Object.keys(u.timings).length) timings = u.timings;
+          }
           else reasons.push('用法から毎回の時間帯と回数を確定できません。');
           if (!days) reasons.push('処方日数と調剤単位を確認してください。');
           if (amount && d.unit && days) total = amount * days / SCALE;
@@ -262,6 +279,7 @@ export function toCandidates(parsed, today) {
           note, source: 'qr', qrAmount: d.amountText, qrUsage: text, qrFormCode: formCode,
           qrSupplements: [...d.supplements], qrUsageNotes: [...rp.usageNotes],
           days, total, quantity, quantityUnit, kind: prn ? 'prn' : 'regular', slots, dose,
+          ...(timings ? { timings } : {}),
           ...(prn ? { maxPerDay: null, minIntervalHours: null } : {}),
           include: !reasons.length && parsed.blocks.length === 1,
           needsReview: reasons.length > 0, reviewReasons: reasons, unsupported,

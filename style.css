@@ -95,6 +95,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 4px s
 .slot.current .slot-head { background: var(--green-bg); }
 .slot-head .deadline { font-size: 0.9rem; font-weight: normal; color: var(--gray); }
 .slot-body { padding: 8px; }
+/* 食事との関係（食前・食後など）の印 */
+.timing { display: inline-block; margin-left: 8px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px;
+  font-size: 0.95rem; font-weight: bold; background: #fff; vertical-align: middle; }
+.slot-head .before-meal { flex-basis: 100%; font-size: 1rem; color: var(--red); }
 
 .med-card {
   display: flex; align-items: center; gap: 14px;

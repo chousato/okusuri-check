@@ -1,5 +1,5 @@
 import { isPhotoUrl } from './backup.js';
-import { makePlan, inventory, stockNotice } from './plan.js';
+import { makePlan, inventory, stockNotice, timingOf, TIMING_LABEL } from './plan.js';
 import { SLOT_LABEL } from './rules.js';
 // 画面部品の小さな道具集（文字は必ず textContent で入れ、画面の崩れや不正な書き込みを防ぐ）
 
@@ -142,6 +142,18 @@ export function formatDose(med) {
   // 「朝1錠、夕2錠」のように回ごとに量が違う薬は量を空にし、メモを表示する
   if (med.dose === null || med.dose === undefined || med.dose === '') return med.note ? med.note : '量は未入力';
   return `1回 ${formatNumber(med.dose)}${med.unit || ''}`;
+}
+
+/** 食事との関係の表示（「食前」など）。指定がなければ空文字 */
+export function timingText(med, slot) {
+  const t = timingOf(med, slot);
+  return t ? TIMING_LABEL[t] : '';
+}
+
+/** 飲む時間の表示：「朝（食前）・晩（食後）」。頓服は「必要なときに飲む（頓服）」 */
+export function whenText(med) {
+  if (med.kind === 'prn') return '必要なときに飲む（頓服）';
+  return (med.slots || []).map((s) => SLOT_LABEL[s] + (timingText(med, s) ? '（' + timingText(med, s) + '）' : '')).join('・');
 }
 
 export function formatNumber(n) {
