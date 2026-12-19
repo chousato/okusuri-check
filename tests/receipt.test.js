@@ -170,3 +170,19 @@ test('表の行がつながって読まれても、用法に説明文を含め�
   const [d] = drugsOf(p);
   assert.deepEqual([d.name, d.amountText, d.rp.usage.text, d.rp.usage.quantity], ['ファモチジン錠20mg「サワイ」', '2', '1日2回朝夕食後', '14']);
 });
+
+test('通し番号や罫線の付いた薬名も読む（試験用明細の読み取り結果）', () => {
+  const lines = [
+    [92, 'お薬の説明書'], [90, 'シケン タロウ 様'], [91, '調剤日 2026年12月19日'], [95, '試験見本薬局 (架空)'],
+    [91, '1  アムロジピン錠5mg 1回1錠'], [94, '1日1回朝食後 14日分'], [95, '(はたらき) 血圧を下げます'],
+    [84, '2 __ 酸化マグネシウム錠330mg 1回1錠'], [94, '1日3回毎食後 14日分'],
+    [86, '3 ボグリボース0OD錠0.2mg 1回1錠'], [90, '1日3回毎食直前 14日分'],
+    [88, '4 フロセミド錠20mg 1回1錠'], [93, '1日1回朝食後 隔日 7日分'],
+    [88, '5 _ ロキソプロフェンNa錠60mg 1回1錠'], [32, '癒痛時 10回分'],
+  ].map(([confidence, text]) => ({ confidence, text }));
+  const parsed = parseReceipt(lines, '2026-12-19');
+  const drugs = [...parsed.blocks[0].rps.values()].flatMap((rp) => rp.drugs.map((d) => [d.name, rp.usage.text, rp.usage.quantity]));
+  assert.deepEqual(drugs.map((d) => d[0]), ['アムロジピン錠5mg', '酸化マグネシウム錠330mg', 'ボグリボース0OD錠0.2mg', 'フロセミド錠20mg', 'ロキソプロフェンNa錠60mg']);
+  assert.equal(drugs[3][1].includes('隔日'), true);
+  assert.equal(JSON.stringify(parsed).includes('シケン'), false);
+});
