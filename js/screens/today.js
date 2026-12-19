@@ -6,8 +6,9 @@ import {actualTime,balance,message,reviewMark} from '../ui.js';
 import { state, save, refresh, go } from '../app.js';
 import { backupDue, lastExport } from './settings.js';
 import {
-  SLOTS, SLOT_LABEL, addDays, dayItems, prnMeds, itemStatus, currentSlot, checkRegular, todayKey, stoppedAt } from '../rules.js';
-import { h, alertBox, confirmBox, toast, formatDateJa, formatTime, formatDose, photoEl } from '../ui.js';
+  SLOTS, SLOT_LABEL, addDays, dayItems, prnMeds, itemStatus, currentSlot, checkRegular, todayKey, stoppedAt, restingMeds } from '../rules.js';
+import { h, alertBox, confirmBox, toast, formatDateJa, formatTime, formatDose, photoEl, timingText } from '../ui.js';
+import { timingOf } from '../plan.js';
 
 let busy = false; // 2回続けて押されても1回だけ記録する
 
@@ -40,6 +41,7 @@ export function renderToday(main) {
         h('p', { text: state.meds.length?'今日の定時薬の予定はありません。':'今日飲むお薬は、まだ登録されていません。' }),
         h('button', { type: 'button', class: 'primary wide', text: state.meds.length?'お薬リストで予定を確認':'お薬を登録する', onclick: () => go('meds') })),
     );
+    add(main, restingSection(date));
     return;
   }
 
@@ -48,10 +50,13 @@ export function renderToday(main) {
   for (const slot of slots) {
     const slotItems = items.filter((i) => i.slot === slot);
     const deadline = state.deadlines[slot];
+    // 食前・食直前の薬があれば、食事の前に飲むことを見出しでも知らせる。
+    const beforeMeal = slotItems.some((i) => ['before', 'justBefore'].includes(timingOf(i.med, slot)));
     add(main, h('section', { class: `slot ${slot === cur ? 'current' : ''}`, 'aria-label': SLOT_LABEL[slot] },
       h('div', { class: 'slot-head' },
         h('span', { text: `${SLOT_LABEL[slot]}の薬` }),
-        h('span', { class: 'deadline', text: deadline === '24:00' ? '（その日のうちに）' : `（${deadline} までに）` })),
+        h('span', { class: 'deadline', text: deadline === '24:00' ? '（その日のうちに）' : `（${deadline} までに）` }),
+        beforeMeal ? h('span', { class: 'before-meal', text: '食前の薬があります' }) : null),
       h('div', { class: 'slot-body' }, slotItems.map((item) => regularCard(item, date, now))),
     ));
   }
@@ -62,6 +67,18 @@ export function renderToday(main) {
       h('div', { class: 'slot-body' }, prns.map((m) => prnCard(m, date))),
     ));
   }
+  add(main, restingSection(date));
+}
+
+// 数日おきの薬で、今日は飲まない日のもの。記録のボタンは出さず、次に飲む日だけを知らせる。
+function restingSection(date) {
+  const rows = restingMeds(state.meds, date);
+  if (!rows.length) return null;
+  return h('section', { class: 'resting', 'aria-label': '今日は飲まない日の薬' },
+    h('h2', { text: '今日は飲まない日の薬' }),
+    rows.map(({ med, next }) => h('p', { class: 'resting-row' },
+      h('span', { class: 'name', text: med.name }),
+      h('span', { class: 'small', text: '　' + med.intervalDays + '日ごと ／ ' + (next ? '次に飲む日：' + formatDateJa(next) : '次の予定はありません') }))));
 }
 
 function regularCard(item, date, now) {
@@ -75,16 +92,22 @@ function regularCard(item, date, now) {
   return h('button', {
     type: 'button',
     class: `med-card ${st.state}`,
-    'aria-label': `${item.med.name}　${formatDose(item.med)}　${stateText}`,
+    'aria-label': [item.med.name, timingText(item.med, item.slot), formatDose(item.med), stateText].filter(Boolean).join('　'),
     onclick: () => onTapRegular(item, date, state.revision),
   },
   photoEl(item.med),
   h('div', { class: 'info' },
-    h('div', { class: 'name', text: item.med.name }),
+    h('div', { class: 'name' }, item.med.name, timingTag(item.med, item.slot)),
     h('div', { class: 'dose', text: formatDose(item.med) }),
     !source.legacy?h('p',{class:'small',text:balance(source,state.intakes,st.intake?null:item.med.dose)}):null,
     item.med.note&&item.med.dose!=null?h('p',{class:'small',text:item.med.note}):null,
     h('div', { class: 'state', text: stateText })));
+}
+
+/** 名前の横に付ける「食前」などの印 */
+export function timingTag(med, slot) {
+  const text = timingText(med, slot);
+  return text ? h('span', { class: 'timing', text }) : null;
 }
 
 async function onTapRegular(item, date, revision) {

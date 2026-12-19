@@ -1,5 +1,5 @@
 import { isPhotoUrl } from './backup.js';
-import { makePlan, inventory, stockNotice } from './plan.js';
+import { makePlan, inventory, stockNotice, timingOf, TIMING_LABEL } from './plan.js';
 import { SLOT_LABEL } from './rules.js';
 // 画面部品の小さな道具集（文字は必ず textContent で入れ、画面の崩れや不正な書き込みを防ぐ）
 
@@ -144,6 +144,18 @@ export function formatDose(med) {
   return `1回 ${formatNumber(med.dose)}${med.unit || ''}`;
 }
 
+/** 食事との関係の表示（「食前」など）。指定がなければ空文字 */
+export function timingText(med, slot) {
+  const t = timingOf(med, slot);
+  return t ? TIMING_LABEL[t] : '';
+}
+
+/** 飲む時間の表示：「朝（食前）・晩（食後）」。頓服は「必要なときに飲む（頓服）」 */
+export function whenText(med) {
+  if (med.kind === 'prn') return '必要なときに飲む（頓服）';
+  return (med.slots || []).map((s) => SLOT_LABEL[s] + (timingText(med, s) ? '（' + timingText(med, s) + '）' : '')).join('・');
+}
+
 export function formatNumber(n) {
   return String(n);
 }
@@ -174,7 +186,12 @@ export function period(m) {
   if (m.legacy) return '期間未確認（旧版）';
   const p=makePlan(m);
   const when=x=>formatDateJa(x.date,true)+' '+SLOT_LABEL[x.slot];
-  return '初回 '+when(p.first)+' 〜 最終 '+when(p.last)+'（'+p.count+'回・計'+p.total+m.unit+'）';
+  const every=p.intervalDays>=2?p.intervalDays+'日ごと・':'';
+  return '初回 '+when(p.first)+' 〜 最終 '+when(p.last)+'（'+every+p.count+'回・計'+p.total+m.unit+'）';
+}
+/** 飲む日を短く並べる：「1月4日（月）・6日（水）・8日（金）」（同じ月の2つ目からは月を省く） */
+export function datesText(dates) {
+  return dates.map((d, i) => i && d.slice(0, 7) === dates[i - 1].slice(0, 7) ? formatDateJa(d).replace(/^\d+月/, '') : formatDateJa(d)).join('・');
 }
 /** 中止の指定を文で表す：「12月20日（日）の昼から中止」。頓服は日付だけ。 */
 export function stopText(m, withYear = false) {

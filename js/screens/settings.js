@@ -43,7 +43,7 @@ export function renderSettings(main) {
 
   add(main, 
     h('h1',{text:'設定'}),
-    h('p',{class:'small',text:'お薬チェック　修正版 v2.0.5'}),
+    h('p',{class:'small',text:'お薬チェック　修正版 v2.1.0'}),
     h('p',{class:'notice',text:state.offline?'圏外での利用準備ができています。':'圏外の準備を確認できません。通信できる場所で開き直してください。'}),
     state.persistent?null:h('p',{class:'notice',text:'記録の長期保存が保証されていません。控えを保存してください。'}),
 
@@ -142,7 +142,7 @@ async function importBackup(file,revision) {
   const lines=[...(fileState.broken?['破損したPC原本を退避して復旧します。']:[]),signed?'SHA-256 一致':'旧形式のため照合値がありません。ご自身の控えか確認してください。',
     ...issues.map(s=>'要確認　'+s),'現在　薬 '+state.meds.length+'件・記録 '+state.intakes.length+'件',
     '控え　薬 '+ready.medicines.length+'件・記録 '+ready.intakes.length+'件',
-    data.format===1?'旧版から移します。日数のない薬は期間未確認になります。':'修正版の控えです。',
+    data.format===1?'旧版から移します。日数のない薬は期間未確認になります。':data.format===2?'v2.0 の控えです。':'v2.1 の控えです。',
     '現在の修正版の記録をすべて置き換えます。'];
   if(!await confirmBox('控えを読み込みますか？',lines,'置き換える','danger'))return;
   if(!ready.medicines.length&&!await confirmBox('空の控えです',['すべての記録を消すことになります。'],'空にする','danger'))return;
