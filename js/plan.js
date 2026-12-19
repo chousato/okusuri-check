@@ -47,6 +47,10 @@ export function makePlan(m) {
   const daily = doses.reduce((a,b)=>a+b,0);
   if (m.days != null && (!Number.isInteger(m.days) || m.days<1 || m.days>3660)) throw Error('日数は1〜3660の整数で入力してください。');
   if (m.days == null && m.total == null) throw Error('処方日数または総量を入れてください。');
+  // 飲む間隔（k日ごと）。1 は毎日。days は「飲む日の数」なので総量の式は毎日と同じ。
+  const k = m.intervalDays ?? 1;
+  if (!Number.isInteger(k) || k < 1 || k > 30) throw Error('飲む間隔は1〜30日の整数で選んでください。');
+  if (k >= 2 && !slots.includes(m.startSlot)) throw Error('数日おきの薬は、飲む時間帯の中から開始する時間帯を選んでください。');
   const total = m.total == null ? m.days*daily : units(m.total);
   if (m.days != null && total !== daily*m.days) throw Error('処方日数と総量が合いません。1回量・回数・単位を確認してください。');
   if (total > daily*3660 || units(total/SCALE)!==total) throw Error('総量が範囲外です。');
@@ -57,13 +61,37 @@ export function makePlan(m) {
   let rest = total % daily;
   while (rest>0) { rest-=doses[(offset+count)%slots.length]; count++; }
   if (rest!==0) throw Error('最後の1回に必要な量と総量が合いません。');
-  const point = i => ({date:plus(m.startDate,Math.floor(i/slots.length)),slot:slots[i%slots.length]});
-  return {first:point(offset),last:point(offset+count-1),count,total:total/SCALE};
+  const point = i => ({date:plus(m.startDate,k*Math.floor(i/slots.length)),slot:slots[i%slots.length]});
+  return {first:point(offset),last:point(offset+count-1),count,total:total/SCALE,startDate:m.startDate,intervalDays:k};
+}
+/** 2つの日付の差（日数）。b が後なら正 */
+export function dayDiff(a, b) {
+  return Math.round((Date.parse(b+'T00:00:00Z')-Date.parse(a+'T00:00:00Z'))/864e5);
+}
+/** 数日おきの薬で、その日が飲む日か（開始日から k日ごと）。毎日の薬は常に true */
+export function dosingDay(plan, date) {
+  const k = plan.intervalDays ?? 1;
+  return k < 2 || dayDiff(plan.startDate, date) % k === 0;
 }
 export function within(plan,date,slot) {
   const i=SLOTS.indexOf(slot);
   return (date>plan.first.date || (date===plan.first.date && i>=SLOTS.indexOf(plan.first.slot))) &&
-         (date<plan.last.date || (date===plan.last.date && i<=SLOTS.indexOf(plan.last.slot)));
+         (date<plan.last.date || (date===plan.last.date && i<=SLOTS.indexOf(plan.last.slot))) &&
+         dosingDay(plan, date);
+}
+/** date 以降で最初に飲む日（処方期間内）。なければ null */
+export function nextDosingDate(plan, date) {
+  if (date < plan.first.date) return plan.first.date;
+  const k = plan.intervalDays ?? 1;
+  const r = dayDiff(plan.startDate, date) % k;
+  const next = r === 0 ? date : plus(date, k - r);
+  return next <= plan.last.date ? next : null;
+}
+/** 飲む日を最初から n日分（処方期間内だけ） */
+export function dosingDates(plan, n) {
+  const out = [];
+  for (let d = plan.first.date; out.length < n && d && d <= plan.last.date; d = nextDosingDate(plan, plus(d, 1))) out.push(d);
+  return out;
 }
 // 今の総量が数え始める処方。定時薬は開始日を変えた編集、頓服は総量を変えた編集から数え直す。
 // 該当する編集がなければ null（その薬の記録をすべて数える）。

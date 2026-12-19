@@ -98,6 +98,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 4px s
 /* 食事との関係（食前・食後など）の印 */
 .timing { display: inline-block; margin-left: 8px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px;
   font-size: 0.95rem; font-weight: bold; background: #fff; vertical-align: middle; }
+.resting { border: 2px dashed var(--line); border-radius: 16px; margin: 18px 0; padding: 4px 14px; color: var(--gray); }
+.resting h2 { font-size: 1.1rem; margin: 8px 0; }
+.resting-row .name { font-weight: bold; color: var(--text); }
 .slot-head .before-meal { flex-basis: 100%; font-size: 1rem; color: var(--red); }
 
 .med-card {

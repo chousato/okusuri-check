@@ -1,7 +1,7 @@
 import {state,save,go} from '../app.js';
-import {add,h,confirmBox,message,toast,period,balance,alertBox,formBox,stopText,formatDateJa} from '../ui.js';
+import {add,h,confirmBox,message,toast,period,balance,alertBox,formBox,stopText,formatDateJa,datesText} from '../ui.js';
 import {SLOTS,SLOT_LABEL,todayKey,dateKey,stoppedBy} from '../rules.js';
-import {units,SCALE,makePlan,revise,validDate,inventory,stockNotice,MEAL_SLOTS,TIMINGS,TIMING_LABEL} from '../plan.js';
+import {units,SCALE,makePlan,revise,validDate,inventory,stockNotice,MEAL_SLOTS,TIMINGS,TIMING_LABEL,dosingDates} from '../plan.js';
 import {resizePhoto} from '../photo.js';
 import {registerBatch,removeMedicine,stopMedicine,cancelStop} from '../records.js';
 
@@ -27,7 +27,7 @@ export function startPicker(date=todayKey(new Date()),slot='') {
   const el=h('div',{class:'start-picker'},field('開始日',day),
     h('div',{class:'btn-row start-quick'},h('button',{text:'今日',onclick:()=>setDate(0)}),h('button',{text:'明日',onclick:()=>setDate(1)})),
     h('div',{class:'choice-row'},buttons.map((b,i)=>h('label',{class:'choice'},b,SLOT_LABEL[SLOTS[i]]))));
-  return {el, read:()=>({date:day.value,slot:buttons.find(b=>b.checked)?.value||''})};
+  return {el, buttons, read:()=>({date:day.value,slot:buttons.find(b=>b.checked)?.value||''})};
 }
 
 let seq=0;
@@ -44,6 +44,20 @@ export function medForm(initial={},common=null) {
   const dose=num(initial.dose);
   const doseBox=field('1回の量',dose);
   const days=num(initial.days,true),total=num(initial.total);
+  // 飲む間隔。よく使う間隔は選ぶだけ、それ以外は「その他」で日数を入れる。
+  const k0=initial.intervalDays??1;
+  const preset=[1,2,3,7].includes(k0);
+  const intervalSel=h('select',{},[['1','毎日'],['2','1日おき（2日ごと）'],['3','3日ごと'],['7','週に1回（7日ごと）'],['other','その他（〇日ごと）']]
+    .map(([v,t])=>h('option',{value:v,text:t,selected:v===(preset?String(k0):'other')})));
+  const intervalNum=input('number',preset?'':k0,{step:'1',min:'2',max:'30',inputmode:'numeric'});
+  const intervalOther=field('何日ごとに飲みますか（2〜30）',intervalNum);
+  const daysBox=field('処方日数（日）',days);
+  function readInterval(){
+    if(intervalSel.value!=='other')return Number(intervalSel.value);
+    const n=Number(intervalNum.value);
+    if(intervalNum.validity.badInput||!intervalNum.value||!Number.isInteger(n)||n<2||n>30)throw Error('何日ごとに飲むかを2〜30の整数で入れてください。');
+    return n;
+  }
   const limit=num(initial.maxPerDay,true),interval=num(initial.minIntervalHours);
   const note=h('textarea',{rows:2,maxlength:3000});
   note.value=initial.note||'';
@@ -64,7 +78,8 @@ export function medForm(initial={},common=null) {
   const reg=h('div',{},h('p',{class:'lbl',text:'飲む時間'}),
     h('div',{class:'choice-row'},checks.map((b,i)=>h('label',{class:'choice'},b,SLOT_LABEL[SLOTS[i]]))),meal,
     initial.legacy?h('p',{class:'small notice',text:'旧版から移した薬です。処方日数か総量を入れると予定の期間を計算します。空欄のままなら「期間未確認」のまま保存します。'}):null,
-    field('処方日数（日）',days),h('label',{class:'choice'},varying,'時間帯ごとに量が違う'),perSlot);
+    field('飲む間隔',intervalSel),intervalOther,
+    daysBox,h('label',{class:'choice'},varying,'時間帯ごとに量が違う'),perSlot);
   const prn=h('div',{},field('1日の上限回数（任意）',limit),field('間隔（時間・任意）',interval),
     h('p',{class:'small',text:'未設定の条件は確認できません。処方された総回数と1日の上限は別です。'}));
   const preview=h('p',{class:'notice plan-preview'});
@@ -103,6 +118,8 @@ export function medForm(initial={},common=null) {
     if(!unit.value)throw Error('単位を選んでください。');
     const slots=regular?checks.filter(c=>c.checked).map(c=>c.value):[];
     if(regular&&!slots.length)throw Error('飲む時間を選んでください。');
+    const every=regular?readInterval():1;
+    if(every>=2&&legacy)throw Error('数日おきの薬は、飲む日の数か総量を入れてください。');
     const custom=regular&&varying.checked;
     const doses=custom?Object.fromEntries(slots.map(s=>[s,readNumber(amounts[SLOTS.indexOf(s)])])):null;
     const amount=custom?doses[slots[0]]:readNumber(dose);
@@ -113,6 +130,7 @@ export function medForm(initial={},common=null) {
       commonDate:base.date,commonSlot:base.slot||'morning',note:note.value.trim(),photo};
     for(const key of ['pharmacy','dispensedDate','rpNo','quantity','quantityUnit','batchId']) if(initial[key]!=null)v[key]=initial[key];
     if(doses)v.doses=doses;
+    if(every>=2)v.intervalDays=every;
     if(regular){
       // 「指定なし」だけなら項目自体を持たない。
       const timings={};
@@ -141,7 +159,28 @@ export function medForm(initial={},common=null) {
     mealSelects.forEach((sel,i)=>sel.parentElement.hidden=!mealChosen.includes(MEAL_SLOTS[i]));
     start.el.hidden=!!common&&!own.checked;
     start.el.querySelector('.choice-row').hidden=!regular;
-    try{preview.textContent=period(value());preview.classList.remove('red');}
+    // 数日おきの薬は「飲む日の数」を入れ、開始は飲む時間帯の中から選ぶ。
+    intervalOther.hidden=intervalSel.value!=='other';
+    let every=1;
+    try{every=readInterval();}catch{every=intervalSel.value==='other'?2:1;}
+    const wide=regular&&every>=2;
+    daysBox.querySelector('.lbl').textContent=wide?'飲む日の数（日）':'処方日数（日）';
+    start.buttons.forEach((b,i)=>{
+      const hide=wide&&!checks[i].checked;
+      b.parentElement.hidden=hide;
+      if(hide&&b.checked)b.checked=false;
+    });
+    try{
+      const v=value();
+      const lines=[period(v)];
+      if(v.intervalDays>=2){
+        const p=makePlan(v);
+        lines.push('飲んだ日から次に飲む日まで '+v.intervalDays+'日','飲む日：'+datesText(dosingDates(p,3))+(dosingDates(p,4).length>3?' …':''));
+      }
+      preview.replaceChildren();
+      add(preview,lines.map((l,i)=>i?[h('br'),l]:l));
+      preview.classList.remove('red');
+    }
     catch(e){preview.textContent=e.message;preview.classList.add('red');}
   }
   el.addEventListener('input',update);
@@ -173,6 +212,9 @@ export function renderMedEdit(main,{id}={}) {
     submit.disabled=true;
     try{
       const value=form.read();
+      // 飲む間隔を変えるときは、飲む日の数え方が変わるので今日以降の新しい開始日から数え直す。
+      if(old && (old.intervalDays??1)!==(value.intervalDays??1) && (value.startDate===old.startDate || value.startDate<today))
+        throw Error('飲む間隔を変えるときは、今日以降の新しい開始日を選んでください。');
       if(!old && !await confirmDuplicates([value]))return;
       if(old){
         // 保存後と同じ形（履歴付き）で残量を確かめ、開始日の変更による数え直しを反映する。

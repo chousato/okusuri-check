@@ -151,6 +151,11 @@ function validateMedicine(m, at) {
   if (m.maxPerDay != null) check(!regular && positiveId(m.maxPerDay), at + ' 1日上限');
   if (m.minIntervalHours != null) check(!regular && positive(m.minIntervalHours)
     && Number.isFinite(m.minIntervalHours * 3600000), at + ' 間隔');
+  // 飲む間隔（k日ごと）：定時薬だけ、1〜30の整数。旧版から移した薬は毎日（1）だけ。
+  if (m.intervalDays != null) {
+    check(regular && Number.isInteger(m.intervalDays) && m.intervalDays >= 1 && m.intervalDays <= 30
+      && (!m.legacy || m.intervalDays === 1), at + ' 飲む間隔');
+  }
   // 食事との関係：朝・昼・晩のうち、その薬が飲む時間帯にだけ付けられる（寝る前は不可）。
   if (m.timings != null) {
     check(regular && object(m.timings) && Object.keys(m.timings).length > 0

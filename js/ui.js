@@ -186,7 +186,12 @@ export function period(m) {
   if (m.legacy) return '期間未確認（旧版）';
   const p=makePlan(m);
   const when=x=>formatDateJa(x.date,true)+' '+SLOT_LABEL[x.slot];
-  return '初回 '+when(p.first)+' 〜 最終 '+when(p.last)+'（'+p.count+'回・計'+p.total+m.unit+'）';
+  const every=p.intervalDays>=2?p.intervalDays+'日ごと・':'';
+  return '初回 '+when(p.first)+' 〜 最終 '+when(p.last)+'（'+every+p.count+'回・計'+p.total+m.unit+'）';
+}
+/** 飲む日を短く並べる：「1月4日（月）・6日（水）・8日（金）」（同じ月の2つ目からは月を省く） */
+export function datesText(dates) {
+  return dates.map((d, i) => i && d.slice(0, 7) === dates[i - 1].slice(0, 7) ? formatDateJa(d).replace(/^\d+月/, '') : formatDateJa(d)).join('・');
 }
 /** 中止の指定を文で表す：「12月20日（日）の昼から中止」。頓服は日付だけ。 */
 export function stopText(m, withYear = false) {

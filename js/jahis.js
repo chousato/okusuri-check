@@ -216,9 +216,29 @@ export function parseUsage(text) {
 }
 const MEAL_WORD = { 直前: 'justBefore', 直後: 'justAfter', 前: 'before', 後: 'after', 間: 'between' };
 
-const NON_DAILY = /隔|奇数|偶数|曜日?|週|[月火水木金土日][・、,][月火水木金土日]|休薬|休止|中止|増量|減量|漸|増減|調節|交互|おき|おく|ごと|毎月|日目|日間|日置|日毎|日おき|日から|日まで|日より|日以降|指定日|特定日|\d+月|\d+[/.-]\d+[/.-]\d+|初日|翌日|明日|本日|除く|以外|のみ休|飲まない|不要|なし|抜き|しない|禁止/;
+const NON_DAILY = /中\d+日|隔|奇数|偶数|曜日?|週|[月火水木金土日][・、,][月火水木金土日]|休薬|休止|中止|増量|減量|漸|増減|調節|交互|おき|おく|ごと|毎月|日目|日間|日置|日毎|日おき|日から|日まで|日より|日以降|指定日|特定日|\d+月|\d+[/.-]\d+[/.-]\d+|初日|翌日|明日|本日|除く|以外|のみ休|飲まない|不要|なし|抜き|しない|禁止/;
 const AS_NEEDED = /頓服|屯服|必要時|適宜|発熱時|疼痛時|痛む時|症状時|不眠時|眠れない/;
 const HOLD = 'この指示を毎日の予定に変換できません。薬局の指示を確認してください。';
+const INTERVAL_REVIEW = '数日おきに飲む薬です。開始日と飲む日の数を確認してください。';
+
+// 「隔日」「3日ごと」「中2日」などの間隔の言い方を1つだけ取り出す。残りの文は今までどおり確かめる。
+// 「N日おき」（N≧2）は「N日ごと」か「N+1日ごと」かが人によって違うため、日数を決めずに確認を求める。
+const INTERVAL = /隔日(?:に)?|[1一]日(?:おき|置き)(?:に)?|([2-9]|[12]\d|30)日(?:毎|ごと)(?:に)?|中([1-9]|1\d|2[0-9])日(?:あけて|空けて|おいて|おき|置き)?(?:に)?|(\d+)日(?:おき|置き)(?:に)?/;
+export function findInterval(s) {
+  const m = INTERVAL.exec(s);
+  // 「102日ごと」の途中の「2日ごと」のように、数字の途中から読んだものは使わない。
+  if (!m || /\d/.test(s[m.index - 1] ?? '')) return null;
+  const rest = s.slice(0, m.index) + s.slice(m.index + m[0].length);
+  if (m[1]) return { intervalDays: Number(m[1]), rest };
+  if (m[2]) return { intervalDays: Number(m[2]) + 1, rest };
+  if (m[3]) {
+    const n = Number(m[3]);
+    if (n < 2 || n > 29) return null;
+    return { intervalDays: null, rest,
+      reason: '「' + n + '日おき」は「' + n + '日ごと」か「' + (n + 1) + '日ごと」かを確認して選んでください。' };
+  }
+  return { intervalDays: 2, rest };
+}
 
 export function toCandidates(parsed, today) {
   const out = [];
@@ -236,7 +256,9 @@ export function toCandidates(parsed, today) {
         const notes = [...d.supplements, ...rp.usageNotes];
         const note = [text, ...notes].filter(Boolean).map(readable).join(' ／ ');
         const raw = normalize(note);
+        const interval = findInterval(raw);
         const reasons = [];
+        let intervalDays = null;
         let unsupported = false, dose = null, total = null, slots = [], timings = null;
         const amount = amountUnits(d.amountText);
         if (!d.unit) reasons.push('量の単位を確認してください。');
@@ -254,11 +276,17 @@ export function toCandidates(parsed, today) {
             total = null;
             reasons.push('補足を確認し、1回の量を確かめてください。');
           }
-        } else if (!daily || byTimes || AS_NEEDED.test(raw) || NON_DAILY.test(raw)) {
+        } else if (!daily || byTimes || AS_NEEDED.test(raw) || NON_DAILY.test(interval ? interval.rest : raw)) {
           unsupported = true;
           reasons.push(HOLD);
         } else {
-          const u = parseUsage(text);
+          // 間隔の言い方を除いた用法で時間帯を読む（例「1日1回朝食後 隔日」→「1日1回朝食後」）。
+          const u = parseUsage(interval ? findInterval(normalize(text))?.rest ?? text : text);
+          if (interval) {
+            intervalDays = interval.intervalDays;
+            reasons.push(INTERVAL_REVIEW);
+            if (interval.reason) reasons.push(interval.reason);
+          }
           if (u.certain) {
             slots = u.slots;
             if (Object.keys(u.timings).length) timings = u.timings;
@@ -266,7 +294,9 @@ export function toCandidates(parsed, today) {
           else reasons.push('用法から毎回の時間帯と回数を確定できません。');
           if (!days) reasons.push('処方日数と調剤単位を確認してください。');
           if (amount && d.unit && days) total = amount * days / SCALE;
-          if (notes.some(s => normalize(s) !== '一包化')) {
+          // 補足が間隔の言い方だけなら、補足の確認は求めない（間隔の確認は上で求めている）。
+          const plain = s => { const n = normalize(s); return n === '一包化' || (!!interval && findInterval(n)?.rest === ''); };
+          if (notes.some(s => !plain(s))) {
             reasons.push('補足があります。各回の量、時間帯、服用日を確認してください。');
           } else if (u.certain && amount && d.unit) {
             if (amount % slots.length === 0) dose = amount / slots.length / SCALE;
@@ -279,7 +309,7 @@ export function toCandidates(parsed, today) {
           note, source: 'qr', qrAmount: d.amountText, qrUsage: text, qrFormCode: formCode,
           qrSupplements: [...d.supplements], qrUsageNotes: [...rp.usageNotes],
           days, total, quantity, quantityUnit, kind: prn ? 'prn' : 'regular', slots, dose,
-          ...(timings ? { timings } : {}),
+          ...(timings ? { timings } : {}), ...(intervalDays ? { intervalDays } : {}),
           ...(prn ? { maxPerDay: null, minIntervalHours: null } : {}),
           include: !reasons.length && parsed.blocks.length === 1,
           needsReview: reasons.length > 0, reviewReasons: reasons, unsupported,

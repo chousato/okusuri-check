@@ -37,10 +37,14 @@ test('1日量を回数で割って1回量にする', () => {
   assert.equal(c.total, 15);
 });
 
-test('v2.0.5 では「隔日」は毎日の予定に変換しない', () => {
+test('「隔日」は2日ごとの候補になる（要確認・初めは登録の印なし）', () => {
   const text = jahisText(['201,1,試験錠,1,錠,1', '301,1,1日1回朝食後 隔日,7,日分,1']);
   const [c] = toCandidates(parseJahis(text), '2027-01-04');
-  assert.equal(c.unsupported, true);
+  assert.equal(c.unsupported, false);
+  assert.equal(c.intervalDays, 2);
+  assert.deepEqual(c.slots, ['morning']);
+  assert.equal(c.needsReview, true);
+  assert.ok(c.reviewReasons.includes('数日おきに飲む薬です。開始日と飲む日の数を確認してください。'));
   assert.equal(c.include, false);
 });
 

@@ -1,6 +1,6 @@
 // 判定のきまり（設計書 5章）。画面や保存には触らない「計算だけ」の部品なので、自動テストで確かめる。
 
-import { SLOTS, makePlan, within, versionOn, doseAt, lastOf, intakeVersion, timingRank } from './plan.js';
+import { SLOTS, makePlan, within, versionOn, doseAt, lastOf, intakeVersion, timingRank, nextDosingDate, plus } from './plan.js';
 export { SLOTS };
 export const SLOT_LABEL = { morning: '朝', noon: '昼', evening: '晩', bedtime: '寝る前' };
 export const DEFAULT_DEADLINES = { morning: '10:00', noon: '15:00', evening: '21:00', bedtime: '24:00' };
@@ -92,6 +92,25 @@ export function scheduledItems(meds, date) {
     }
   }
   return out.sort(bySlot);
+}
+
+/**
+ * 数日おきの薬のうち、今日は飲まない日のもの（処方期間内で、中止していない薬）。
+ * 戻り値は [{med, next}]。next は次に飲む日（処方期間内・中止前）。なければ null。
+ */
+export function restingMeds(meds, date) {
+  const dosing = new Set(scheduledItems(meds, date).map((i) => i.med.id));
+  const out = [];
+  for (const source of meds) {
+    const med = versionOn(source, date);
+    if (!med || med.kind !== 'regular' || med.legacy || (med.intervalDays ?? 1) < 2 || dosing.has(med.id)) continue;
+    const plan = makePlan(med);
+    if (date < plan.first.date || date > plan.last.date || !isActiveOn(med, date, source)) continue;
+    let next = nextDosingDate(plan, plus(date, 1));
+    if (next && med.slots.every((s) => stoppedAt(source, next, s, med))) next = null;
+    out.push({ med, next });
+  }
+  return out;
 }
 
 /** その日に使える頓服薬 */

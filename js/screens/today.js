@@ -6,7 +6,7 @@ import {actualTime,balance,message,reviewMark} from '../ui.js';
 import { state, save, refresh, go } from '../app.js';
 import { backupDue, lastExport } from './settings.js';
 import {
-  SLOTS, SLOT_LABEL, addDays, dayItems, prnMeds, itemStatus, currentSlot, checkRegular, todayKey, stoppedAt } from '../rules.js';
+  SLOTS, SLOT_LABEL, addDays, dayItems, prnMeds, itemStatus, currentSlot, checkRegular, todayKey, stoppedAt, restingMeds } from '../rules.js';
 import { h, alertBox, confirmBox, toast, formatDateJa, formatTime, formatDose, photoEl, timingText } from '../ui.js';
 import { timingOf } from '../plan.js';
 
@@ -41,6 +41,7 @@ export function renderToday(main) {
         h('p', { text: state.meds.length?'今日の定時薬の予定はありません。':'今日飲むお薬は、まだ登録されていません。' }),
         h('button', { type: 'button', class: 'primary wide', text: state.meds.length?'お薬リストで予定を確認':'お薬を登録する', onclick: () => go('meds') })),
     );
+    add(main, restingSection(date));
     return;
   }
 
@@ -66,6 +67,18 @@ export function renderToday(main) {
       h('div', { class: 'slot-body' }, prns.map((m) => prnCard(m, date))),
     ));
   }
+  add(main, restingSection(date));
+}
+
+// 数日おきの薬で、今日は飲まない日のもの。記録のボタンは出さず、次に飲む日だけを知らせる。
+function restingSection(date) {
+  const rows = restingMeds(state.meds, date);
+  if (!rows.length) return null;
+  return h('section', { class: 'resting', 'aria-label': '今日は飲まない日の薬' },
+    h('h2', { text: '今日は飲まない日の薬' }),
+    rows.map(({ med, next }) => h('p', { class: 'resting-row' },
+      h('span', { class: 'name', text: med.name }),
+      h('span', { class: 'small', text: '　' + med.intervalDays + '日ごと ／ ' + (next ? '次に飲む日：' + formatDateJa(next) : '次の予定はありません') }))));
 }
 
 function regularCard(item, date, now) {

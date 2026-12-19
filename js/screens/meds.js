@@ -1,12 +1,12 @@
 // お薬リスト（設計書 3.5）。登録・修正・中止・中止の取り消し・削除。
 import { add } from '../ui.js';
-import { makePlan } from '../plan.js';
+import { makePlan, dosingDay, nextDosingDate } from '../plan.js';
 import { cancelStop, resumeMedicine } from '../records.js';
 import { deleteMedicine } from './medform.js';
 import { balance, period, message } from '../ui.js';
 import { state, save, refresh, go } from '../app.js';
 import { SLOT_LABEL, todayKey, stoppedBy } from '../rules.js';
-import { h, confirmBox, toast, formatDose, photoEl, stopText, whenText, timingText } from '../ui.js';
+import { h, confirmBox, toast, formatDose, photoEl, stopText, whenText, timingText, formatDateJa } from '../ui.js';
 
 let showStopped = false;
 
@@ -67,7 +67,8 @@ async function resume(m,undo) {
   const rev=state.revision;
   const today=todayKey(new Date());
   if(!await confirmBox(undo?'中止を取り消して、中止前の予定に戻しますか？':'今日から元の期間内の予定を再開しますか？',
-    [m.name,period(m),undo?stopText(m,true)+'の指定を外します。':'中止していた間の予定は戻しません。','元の終了予定日は変わりません。'],'確認する'))return;
+    [m.name,period(m),undo?stopText(m,true)+'の指定を外します。':'中止していた間の予定は戻しません。','元の終了予定日は変わりません。',
+      nextDayNote(m,today)].filter(Boolean),'確認する'))return;
   try {
     await save(data=>{
       if(todayKey(new Date())!==today)throw Error('日付が変わりました。開き直してください。');
@@ -75,4 +76,12 @@ async function resume(m,undo) {
     },rev);
     toast('予定を更新しました');await refresh();
   }catch(e){await message(e);}
+}
+// 数日おきの薬で今日が飲まない日なら、次に飲む日を添える（飲む日は最初の開始日から数える）。
+function nextDayNote(m,today) {
+  if(m.kind!=='regular'||m.legacy||(m.intervalDays??1)<2)return null;
+  const p=makePlan(m);
+  if(today<p.first.date||today>p.last.date||dosingDay(p,today))return null;
+  const next=nextDosingDate(p,today);
+  return next?'今日は飲まない日です。次に飲む日は'+formatDateJa(next)+'です。':null;
 }
