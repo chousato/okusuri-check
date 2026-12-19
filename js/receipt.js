@@ -9,18 +9,23 @@ const MAX_LINES = 500, MAX_LINE = 300, MAX_DRUGS = 64, MAX_OCR_TEXT = 3000;
 
 // ---- 文字の整え方 ----
 const JP = '\\u3005\\u3006\\u300c-\\u300f\\u3040-\\u30ff\\u3400-\\u9fff\\uf900-\\ufaff';
-const SPACE_JP = new RegExp(`(?<=[${JP}]) (?=[${JP}\\d])|(?<=[\\d${JP}]) (?=[${JP}])`, 'g');
+// 古い iPhone（iOS 16.3 以前）は正規表現の後読み (?<=…) を読めず、アプリ全体が起動しなくなるため使わない。
+const JP_CHAR = new RegExp(`[${JP}]`);
+const SPACE_JP = new RegExp(`([${JP}\\d]) (?=[${JP}\\d])`, 'g');
+/** 日本語の文字どうし、または数字と日本語の間の空白を除く（数字どうしの間は残す） */
+function joinJapanese(s) {
+  return s.replace(SPACE_JP, (m, a, offset, str) => (JP_CHAR.test(a) || JP_CHAR.test(str[offset + 2]) ? a : m));
+}
 const STRENGTH_UNIT = '(?:mg|μg|g|mL|ml|%|単位)';
 
 /** 全角・半角をそろえ、日本語の文字の間に入った空白を除く */
 export function normalizeLine(s) {
-  return String(s ?? '').normalize('NFKC')
+  return joinJapanese(String(s ?? '').normalize('NFKC')
     .replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/µ/g, 'μ')
     .replace(/[|｜]/g, ' ')
-    .replace(/\s+/g, ' ').trim()
-    .replace(SPACE_JP, '')
-    .replace(new RegExp(`(?<=\\d) (?=${STRENGTH_UNIT}(?![A-Za-z]))`, 'g'), '')
-    .replace(/(?<=\d) (?=[.]?\d)|(?<=\d[.]) (?=\d)/g, '')
+    .replace(/\s+/g, ' ').trim())
+    .replace(new RegExp(`(\\d) (?=${STRENGTH_UNIT}(?![A-Za-z]))`, 'g'), '$1')
+    .replace(/(\d) (?=[.]?\d)/g, '$1').replace(/(\d[.]) (?=\d)/g, '$1')
     .slice(0, MAX_LINE);
 }
 
@@ -38,7 +43,9 @@ const UNIT = '(カプセル|[Cc]ap|CAP|錠|包|袋|mg|mL|ml|μg|g|滴|枚|個|�
 const DAILY = new RegExp(`1日([\\d.]+)${UNIT}`);
 const PER_DOSE = new RegExp(`1回([\\d.]+)${UNIT}`);
 const PLAIN = new RegExp(`(?:^|[^\\d.日回])([\\d.]+)${UNIT}`);
-const AMOUNTS = new RegExp(`1[回日][\\d.]+${UNIT}|(?:^|(?<=[^\\d.日回]))[\\d.]+${UNIT}`, 'g');
+// 量の表記。前の1文字も含めて一致するので、消すときは dropAmounts で前の文字を残す。
+const AMOUNTS = new RegExp(`1[回日][\\d.]+${UNIT}|(?:^|[^\\d.日回])[\\d.]+${UNIT}`, 'g');
+const dropAmounts = (t) => t.replace(AMOUNTS, (m) => (/^[\d.]|^1[回日]/.test(m) ? ' ' : m[0] + ' '));
 const DAYS = /(\d{1,4})日分/;
 const TIMES = /(\d{1,4})回分/;
 const TIMES_PER_DAY = /1日(\d{1,2})回/;
@@ -79,20 +86,23 @@ function findDate(t) {
 
 /** 薬の名前の前に付く番号や記号を外す */
 function cleanName(s) {
-  return s.replace(/^(?:Rp\.?\d+|\d{1,2}[.)]|[①-⑳]|[・●○◆■□*※\-])+\s*/i, '').trim();
+  // 「1 アムロジピン錠」「2 __ 酸化マグネシウム錠」のような通し番号・罫線の読み取りも外す。
+  return s.replace(/^(?:(?:Rp\.?\d+|\d{1,2}[.)]?(?![\d.]|mg|g|mL|錠|回|日)|[①-⑳]|[・●○◆■□*※\-_]+)\s*)+/i, '').trim();
 }
 
 /** 用法の文から量・日数を除いて、QRの用法と同じような文にする */
 function usageText(t) {
   // 表の行がつながって読まれたとき、後ろの説明文（「胃酸をおさえます」など）を含めない
   const hits = [...t.matchAll(new RegExp(USAGE.source + '|' + TIMES_PER_DAY.source + '|' + AMOUNTS.source + '|\\d{1,4}[日回]分', 'g'))];
-  if (hits.length) t = t.slice(hits[0].index, hits.at(-1).index + hits.at(-1)[0].length);
-  return t.replace(new RegExp(AMOUNTS.source, 'g'), ' ')
+  if (hits.length) {
+    const end = hits[hits.length - 1]; // Array.prototype.at は iOS 15.3 以前にない
+    t = t.slice(hits[0].index, end.index + end[0].length);
+  }
+  return joinJapanese(dropAmounts(t)
     .replace(/\d{1,4}[日回]分/g, ' ')
     .replace(/^(?:用法(?:・用量)?|服用方法|飲み方)[::]?/, '')
     .replace(/[()()[\]【】]/g, ' ')
-    .replace(/\s+/g, ' ').trim()
-    .replace(SPACE_JP, '');
+    .replace(/\s+/g, ' ').trim());
 }
 
 /**
@@ -211,7 +221,8 @@ export function parseReceipt(lines, today) {
     }
     // 量だけの行（「1回1錠」など）は直前の薬に付ける
     if (new RegExp(`^(?:1[回日])?[\\d.]+${UNIT}$`).test(t)) {
-      const d = group?.drugs.at(-1) || (lastKind === 'usage' ? last?.drugs.at(-1) : null);
+      const lastOf = (g) => g?.drugs[g.drugs.length - 1];
+      const d = lastOf(group) || (lastKind === 'usage' ? lastOf(last) : null);
       if (d && addAmount(d, t, r)) lastKind = 'amount';
       continue;
     }
