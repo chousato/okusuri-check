@@ -20,6 +20,7 @@ export function renderMeds(main) {
     h('h1', { text: 'お薬リスト' }),
     h('div', { class: 'btn-row' },
       h('button', { type: 'button', class: 'primary', text: '📷 QRコードで登録', onclick: () => go('qrScan', { reset: true }) }),
+      h('button', { type: 'button', class: 'primary', text: '📄 明細の写真から登録', onclick: () => go('ocrScan', { reset: true }) }),
       h('button', { type: 'button', class: 'primary', text: '✏️ 手で入力して登録', onclick: () => go('medEdit') })),
     h('p', { class: 'muted small', text: 'QRコードは、薬局でもらうお薬手帳シールや明細書に印刷されていることがあります。' }),
     h('h2', { text: `登録した薬（${active.length}）` }),
