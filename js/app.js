@@ -11,6 +11,7 @@ import { renderDay } from './screens/day.js';
 import { renderMeds } from './screens/meds.js';
 import { renderMedEdit } from './screens/medform.js';
 import { renderQrScan, renderQrConfirm, clearScan } from './screens/qrscan.js';
+import { renderOcrScan, renderOcrConfirm, clearOcr } from './screens/ocrscan.js';
 import { renderSettings } from './screens/settings.js';
 
 /** 画面が使う記録の写し（書き込んだら reload() で読み直す） */
@@ -244,7 +245,7 @@ function checkZone(){
   }catch{ /* 端末の保存制限 */ }
 }
 
-function editable() {return ['qrConfirm','medEdit','settings','qrScan'].includes(current.name);}
+function editable() {return ['qrConfirm','medEdit','settings','qrScan','ocrScan','ocrConfirm'].includes(current.name);}
 async function sync() {
   if(writing) return;
   if(editable()) {
@@ -266,6 +267,8 @@ const SCREENS = {
   medEdit: { render: renderMedEdit, tab: 'meds' },
   qrScan: { render: renderQrScan, tab: 'meds' },
   qrConfirm: { render: renderQrConfirm, tab: 'meds' },
+  ocrScan: { render: renderOcrScan, tab: 'meds' },
+  ocrConfirm: { render: renderOcrConfirm, tab: 'meds' },
   settings: { render: renderSettings, tab: 'settings' },
 };
 
@@ -279,6 +282,7 @@ export async function go(name, params = {}, { keepScroll = false } = {}) {
     document.getElementById('sync').hidden=true;
   }
   if(['qrConfirm','qrScan'].includes(current.name)&&!['qrConfirm','qrScan'].includes(name)) clearScan();
+  if(['ocrConfirm','ocrScan'].includes(current.name)&&!['ocrConfirm','ocrScan'].includes(name)) clearOcr();
   current = { name, params };
   const main = document.getElementById('main');
   const y = window.scrollY;
